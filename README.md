@@ -14,7 +14,7 @@ You need Blood 0.0.24, Clang 16 or newer, `wasm-ld`, and Python 3 for a local we
 python3 -m http.server -d dist 8000      # then open http://localhost:8000
 ```
 
-`./build.sh --fast` skips the checks. The page loads three.js and its fonts from the web.
+`./build.sh --fast` skips the checks. three.js 0.187.0 is included in `web/three/`. The fonts load from the web.
 
 ## Controls
 
