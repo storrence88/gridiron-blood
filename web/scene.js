@@ -194,6 +194,9 @@ export class Stage {
   aimCamera(dt, v, live, flow, holder, human, poss) {
     const kick = v[S.kind] !== Kind.Scrimmage, fg = v[S.kind] === Kind.FieldGoal, watching = human === NONE, defending = !watching && human !== poss;
     let fx = v[S.bx], fy = v[S.by], back = 22.5, up = defending ? 16 : 14.5, ahead = defending ? 6 : 8;
+    let sway = 0.82;
+    // Before the snap and in the pocket, stay central and back enough to see every receiver.
+    if (!kick && (!live || flow === Flow.Pocket)) { sway = 0.35; back += 3; up += 1.5; }
     if (!live && !kick) { fx = v[S.los]; fy = v[S.spotY]; }
     if (live && flow === Flow.Run) { back = 17; up = 12; ahead = 7; }
     if (live && flow === Flow.Air) { fx += 3; back += 2; up += 2; }
@@ -203,7 +206,7 @@ export class Stage {
     if (this.high) { up *= 1.75; back *= 1.15; ahead -= 2; }
     if (this.camera.aspect < 1) { back *= 1.25; up *= 1.2; }
     const cut = this.cut; this.cut = false;
-    this.focus.lerp(at(fx, MID + (fy - MID) * 0.82, 0, this.p), cut ? 1 : 1 - Math.exp(-dt * (live ? 5 : 3)));
+    this.focus.lerp(at(fx, MID + (fy - MID) * sway, 0, this.p), cut ? 1 : 1 - Math.exp(-dt * (live ? 5 : 3)));
     this.q.copy(this.focus); this.q.y = up; this.q.z = Math.min(this.q.z + back, 73); this.q.x *= 0.92;
     this.eye.lerp(this.q, cut ? 1 : 1 - Math.exp(-dt * 6));
     this.look.copy(this.focus); this.look.y = fg && live ? Math.min(v[S.bz] * 0.6, 6) : 0.8; this.look.z -= ahead;
