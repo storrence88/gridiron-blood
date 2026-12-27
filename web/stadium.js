@@ -83,6 +83,7 @@ function crowdMaterial() {
 }
 
 function people(group, name, spots, coats, material) {
+  spots.sort(() => Math.random() - 0.5); // so thinning the crowd leaves gaps everywhere, not in one corner
   // Sorted into blocks by direction, so the ones behind the camera cost nothing.
   const blocks = new Map(); for (const p of spots) { const k = Math.floor((Math.atan2(p[2], p[0]) + Math.PI) * 2.54); (blocks.get(k) ?? blocks.set(k, []).get(k)).push(p); }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), size = new THREE.Vector3(), col = new THREE.Color();
@@ -131,7 +132,7 @@ export function stadium(home, away) {
     for (const [club, x, n] of [[home, 0, a], [away, 704, b]]) { g.fillStyle = club.main; g.fillRect(x + 14, 14, 292, 276); g.fillStyle = club.trim; g.font = `900 70px ${DISPLAY}`; g.fillText(club.tag, x + 160, 62); g.font = `900 180px ${DISPLAY}`; g.fillText(n, x + 160, 196); }
     g.fillStyle = "#ffcf5a"; g.font = `900 128px ${DISPLAY}`; g.fillText(clock, 512, 188, 360); g.fillStyle = "#e9ecee"; g.font = `800 58px ${DISPLAY}`; g.fillText(quarter, 512, 74); tex.needsUpdate = true;
   };
-  return { group, near, score, joy: (time, much) => { crowdTime.value = time; crowdJoy.value = much; }, dispose() { group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); for (const m of [o.material].flat()) if (m) { m.map?.dispose(); m.dispose(); } }); } };
+  return { group, near, score, thin() { group.traverse((o) => { if (o.isInstancedMesh && o.count > 60) o.count >>= 1; }); }, joy: (time, much) => { crowdTime.value = time; crowdJoy.value = much; }, dispose() { group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); for (const m of [o.material].flat()) if (m) { m.map?.dispose(); m.dispose(); } }); } };
 }
 
 /** Late afternoon: a sky that brightens toward the sun, thin clouds, and hills past the open end. */

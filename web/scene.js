@@ -221,10 +221,11 @@ export class Stage {
 
   /** Draws fewer pixels on a computer that can't keep up, and never goes back and forth about it. */
   pace(dt) {
-    if (dt <= 0 || dt > 0.09) return;
+    if (dt <= 0) return;
     this.lag = (this.lag ?? 0.016) * 0.98 + dt * 0.02; this.since = (this.since ?? 0) + dt;
-    const now = this.renderer.getPixelRatio(); if (this.since < 3 || this.lag < 0.024 || now <= 0.75) return;
-    this.renderer.setPixelRatio(Math.max(0.75, now * 0.8)); this.since = 0; this.lag = 0.016;
+    if (this.since < 3 || this.lag < 0.024) return;
+    const now = this.renderer.getPixelRatio(); this.since = 0; this.lag = 0.016;
+    if (now > 0.75) this.renderer.setPixelRatio(Math.max(0.75, now * 0.8)); else this.place.thin();
   }
 
   /** A slow circle around midfield, behind the menu. */
