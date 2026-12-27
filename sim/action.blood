@@ -1,0 +1,627 @@
+namespace gridiron
+
+// The live play: moving, blocking, tackling, throwing, catching and kicking.
+
+const GRAVITY: f64 = 10.7
+const POST_HALF: f64 = 3.08
+const BAR: f64 = 3.33
+
+pub fn Game.start_flow(mut g: Game, f: Flow) {
+    g.flow = f
+    g.flow_t = 0.0
+}
+
+priv fn Game.unlock(mut g: Game, i: u64) {
+    let j = g.men[i].lock
+    if j != NONE { g.men[j].lock = NONE }
+    g.men[i].lock = NONE
+}
+
+priv fn Game.unlock_all(mut g: Game) {
+    for i in 0..22 {
+        g.men[i].lock = NONE
+        g.men[i].who = NONE
+        g.men[i].free = 0.2
+    }
+}
+
+/// Gives the ball to a man and lets everybody know it's a run.
+pub fn Game.give(mut g: Game, i: u64) {
+    let changed = side_of(i) != g.ball_side()
+    g.ball.holder = i
+    g.ball.target = NONE
+    g.start_flow(.Run)
+    if changed { g.unlock_all() }
+    if changed || g.caught {
+        for s in 0..11 {
+            let t = side_of(i) * 11 + s
+            if t != i { g.men[t].job = .Block }
+        }
+    }
+    if g.human == side_of(i) { g.controlled = i }
+}
+
+/// Pairs each blocker with the most dangerous man nobody else has taken.
+priv fn Game.pick_blocks(mut g: Game) {
+    let side = g.ball_side()
+    let foes = other(side) * 11
+    let taken: [bool; 11] = [false; 11]
+    let gx = if g.ball.holder != NONE { g.men[g.ball.holder].x } else { g.ball.x }
+    let gy = if g.ball.holder != NONE { g.men[g.ball.holder].y } else { g.ball.y }
+    for s in 0..11 {
+        let j = g.men[side * 11 + s].lock
+        if j != NONE { taken[j % 11] = true }
+    }
+    // The line picks first, from the middle out, then everyone else.
+    for n in 0..11 {
+        let s = 10 - n
+        let i = side * 11 + s
+        let m = g.men[i]
+        if i == g.ball.holder || m.lock != NONE || m.down > 0.0 { continue }
+        let blocking = m.job == .Block || (g.flow == .Run && m.job != .Idle)
+        if !blocking { continue }
+        let best = NONE
+        let low: f64 = 22.0
+        for f in 0..11 {
+            if taken[f] { continue }
+            let e = g.men[foes + f]
+            if e.down > 0.0 { continue }
+            if g.flow == .Pocket && g.kind == .Scrimmage && s >= 6 && f >= 7 { continue }
+            let cost = apart(m, e) + gap(e.x, e.y, gx, gy) * 0.45
+            let cost2 = if foes + f == m.who { cost - 1.0 } else { cost }
+            if cost2 < low {
+                low = cost2
+                best = foes + f
+            }
+        }
+        g.men[i].who = best
+        if best != NONE { taken[best % 11] = true }
+    }
+}
+
+priv fn Game.grapple(mut g: Game) {
+    let side = g.ball_side()
+    let d = dir(side)
+    let pocket = g.flow == .Pocket || g.flow == .Air
+    // Blockers who reach their man lock up with him.
+    for s in 0..11 {
+        let i = side * 11 + s
+        let m = g.men[i]
+        if m.who == NONE || m.lock != NONE || m.free > 0.0 || m.down > 0.0 || i == g.ball.holder { continue }
+        let j = m.who
+        let f = g.men[j]
+        if f.lock != NONE || f.free > 0.0 || f.down > 0.0 || f.diving { continue }
+        if apart(m, f) < 1.25 {
+            g.men[i].lock = j
+            g.men[j].lock = i
+        }
+    }
+    let gx = if g.ball.holder != NONE { g.men[g.ball.holder].x } else { g.ball.x }
+    let gy = if g.ball.holder != NONE { g.men[g.ball.holder].y } else { g.ball.y }
+    for s in 0..11 {
+        let i = side * 11 + s
+        let j = g.men[i].lock
+        if j == NONE { continue }
+        let b = g.men[i]
+        let f = g.men[j]
+        let edge = b.power - f.power
+        let n = std.f64.max(gap(f.x, f.y, gx, gy), 0.1)
+        let vx: f64 = 0.0
+        let vy: f64 = 0.0
+        if pocket {
+            // The rush walks the blocker back toward the ball.
+            let v = clamp(0.95 - edge * 4.0, 0.1, 2.4)
+            vx = (gx - f.x) / n * v
+            vy = (gy - f.y) / n * v * 0.6
+        } else {
+            let v = clamp(1.0 + edge * 4.0, -0.8, 2.6)
+            vx = d * v
+            vy = (f.y - gy) / n * 0.7
+        }
+        g.men[i].vx = vx
+        g.men[i].vy = vy
+        g.men[j].vx = vx
+        g.men[j].vy = vy
+        let rate = (if pocket { 0.30 } else { 0.42 }) * std.f64.exp(-edge * 3.5)
+        // A person's own defender can fight off a block by working at it.
+        let work: f64 = if j == g.controlled && g.human == side_of(j) && g.hit(ACTION | TRICK) { 0.2 } else { 0.0 }
+        if g.chance(rate * TICK + work) || apart(b, f) > 2.2 {
+            g.men[i].lock = NONE
+            g.men[j].lock = NONE
+            g.men[j].free = 1.1
+            g.men[i].free = 0.5
+        }
+    }
+}
+
+priv fn Game.move_men(mut g: Game) {
+    let wants: [Want; 22] = [Want { x: 0.0, y: 0.0 }; 22]
+    for i in 0..22 {
+        if g.men[i].lock == NONE { wants[i] = g.think(i) }
+    }
+    for i in 0..22 {
+        let m = g.men[i]
+        if m.lock == NONE {
+            let ex = wants[i].x - m.vx
+            let ey = wants[i].y - m.vy
+            let e = std.f64.hypot(ex, ey)
+            let most = 17.0 * TICK
+            if m.down > 0.0 {
+                m.vx *= 0.88
+                m.vy *= 0.88
+            } else if e > most {
+                m.vx += ex / e * most
+                m.vy += ey / e * most
+            } else {
+                m.vx = wants[i].x
+                m.vy = wants[i].y
+            }
+        }
+        m.x += m.vx * TICK
+        m.y += m.vy * TICK
+        if i != g.ball.holder { m.y = clamp(m.y, -1.5, WIDTH + 1.5) }
+        m.x = clamp(m.x, -1.5, 121.5)
+        if m.down <= 0.0 && std.f64.hypot(m.vx, m.vy) > 0.8 { m.face = std.f64.atan2(m.vy, m.vx) }
+        m.free = std.f64.max(m.free - TICK, 0.0)
+        m.cool = std.f64.max(m.cool - TICK, 0.0)
+        m.down = std.f64.max(m.down - TICK, 0.0)
+        if m.burst > 0.0 {
+            m.burst -= TICK
+            if m.burst <= 0.0 && m.diving && i != g.ball.holder {
+                m.diving = false
+                m.down = 0.9
+            }
+        }
+        g.men[i] = m
+    }
+    // Nobody stands inside anybody else.
+    for i in 0..22 {
+        for j in (i + 1)..22 {
+            let a = g.men[i]
+            let b = g.men[j]
+            if a.down > 0.0 || b.down > 0.0 { continue }
+            let r = apart(a, b)
+            if r < 0.75 && r > 0.001 {
+                let push = (0.75 - r) * 0.5 / r
+                g.men[i].x += (a.x - b.x) * push
+                g.men[i].y += (a.y - b.y) * push
+                g.men[j].x -= (a.x - b.x) * push
+                g.men[j].y -= (a.y - b.y) * push
+            }
+        }
+    }
+    if g.flow == .Pocket || g.flow == .Air {
+        for s in 1..6 {
+            let i = g.poss * 11 + s
+            let m = g.men[i]
+            if m.job != .Route || m.leg > 1 { continue }
+            let tx = if m.leg == 0 { m.ax } else { m.bx }
+            let ty = if m.leg == 0 { m.ay } else { m.by }
+            if gap(m.x, m.y, tx, ty) < 0.9 { g.men[i].leg = m.leg + 1 }
+        }
+    }
+}
+
+priv fn Game.tackles(mut g: Game) {
+    let h = g.ball.holder
+    if h == NONE { return }
+    let side = side_of(h)
+    let c = g.men[h]
+    for s in 0..11 {
+        let i = other(side) * 11 + s
+        let m = g.men[i]
+        if m.down > 0.0 || m.cool > 0.0 { continue }
+        let reach: f64 = if m.diving { 1.75 } else { 1.1 }
+        if apart(m, c) > reach { continue }
+        let p = 0.70 + (m.skill - 0.65) * 0.9 - (c.power - 0.4) * 0.5
+        if g.flow == .Pocket { p = 0.8 }
+        if m.lock != NONE { p *= 0.22 }
+        if m.diving { p *= 0.85 }
+        if c.burst > 0.0 && !c.diving { p *= 0.35 }
+        if g.chance(clamp(p, 0.05, 0.96)) {
+            g.men[i].down = 0.9
+            g.cue(.Hit)
+            let loose = g.flow == .Run && !g.trying && g.chance(0.011)
+            if loose {
+                // Whoever is closest falls on it.
+                let (near, r) = g.nearest_foe(c.x, c.y, side)
+                if near != NONE && r < 3.0 && g.chance(0.6) {
+                    g.star = near
+                    g.men[h].down = 2.0
+                    g.whistle(.Fumble, c.x, c.y, other(side))
+                    return
+                }
+            }
+            g.men[h].down = 2.0
+            g.star = h
+            let fall = clamp(c.vx * 0.08, -0.6, 0.6)
+            let sacked = g.flow == .Pocket
+            if sacked { g.star = i }
+            g.down_at(if sacked { .Sack } else { .Tackle }, c.x + fall, c.y, side)
+            return
+        }
+        g.men[i].cool = 0.85
+        g.men[i].vx *= 0.35
+        g.men[i].vy *= 0.35
+        g.men[h].vx *= 0.62
+        g.men[h].vy *= 0.62
+        g.unlock(i)
+    }
+}
+
+/// Ends the play with the ball down at a spot, sorting out safeties and touchbacks.
+pub fn Game.down_at(mut g: Game, out: Outcome, x: f64, y: f64, side: u64) {
+    if yards_out(side, x) <= 0.0 {
+        if side == g.poss && g.kind == .Scrimmage {
+            g.whistle(.Safety, x, y, side)
+        } else {
+            g.whistle(.Touchback, x, y, side)
+        }
+        return
+    }
+    g.whistle(out, x, y, side)
+}
+
+priv fn Game.boundaries(mut g: Game) {
+    let h = g.ball.holder
+    if h == NONE { return }
+    let c = g.men[h]
+    let side = side_of(h)
+    if yards_out(side, c.x) >= 100.0 && c.y > 0.0 && c.y < WIDTH {
+        g.star = h
+        g.whistle(.Touchdown, goal(side), c.y, side)
+        return
+    }
+    if c.y <= 0.2 || c.y >= WIDTH - 0.2 || c.x < 0.2 || c.x > 119.8 {
+        g.star = h
+        g.down_at(.OutOfBounds, c.x, c.y, side)
+        return
+    }
+    if c.diving && c.burst <= 0.0 {
+        g.star = h
+        g.men[h].down = 2.0
+        g.down_at(.Tackle, c.x, c.y, side)
+    }
+}
+
+/// Throws to a man, or away if he is `NONE`.
+pub fn Game.throw_to(mut g: Game, to: u64, lob: bool) {
+    let q = g.men[g.poss * 11]
+    let d = dir(g.poss)
+    let tx = q.x + d * 9.0
+    let ty = if q.y > MID { WIDTH + 5.0 } else { -5.0 }
+    let speed: f64 = if lob { 17.0 } else { 24.5 }
+    let far = gap(q.x, q.y, tx, ty)
+    if to != NONE {
+        let t = gap(q.x, q.y, g.men[to].x, g.men[to].y) / speed
+        for _ in 0..3 {
+            let p = g.lead(to, t)
+            tx = p.x
+            ty = p.y
+            t = std.f64.max(gap(q.x, q.y, tx, ty) / speed, 0.3)
+        }
+        let (_, rush) = g.nearest_foe(q.x, q.y, g.poss)
+        far = gap(q.x, q.y, tx, ty)
+        let miss = 0.22 + far * 0.021 * (1.55 - q.skill)
+        if rush < 2.0 { miss *= 1.6 }
+        if std.f64.hypot(q.vx, q.vy) > 4.0 { miss *= 1.35 }
+        if far > 56.0 {
+            tx = q.x + (tx - q.x) / far * 56.0
+            ty = q.y + (ty - q.y) / far * 56.0
+        }
+        tx += g.wobble() * miss
+        ty += g.wobble() * miss
+        far = gap(q.x, q.y, tx, ty)
+    }
+    let total = std.f64.max(far / speed, 0.3)
+    g.ball.x = q.x
+    g.ball.y = q.y
+    g.ball.z = 2.1
+    g.ball.tx = tx
+    g.ball.ty = ty
+    g.ball.t = 0.0
+    g.ball.total = total
+    g.ball.vx = (tx - q.x) / total
+    g.ball.vy = (ty - q.y) / total
+    g.ball.vz = (1.5 - 2.1 + 0.5 * GRAVITY * total * total) / total
+    g.ball.holder = NONE
+    g.ball.target = to
+    g.thrown = true
+    for i in 0..22 { g.men[i].cool = 0.0 }
+    g.start_flow(.Air)
+    g.cue(.Throw)
+    if g.human == g.poss && to != NONE { g.controlled = to }
+}
+
+priv fn Game.fly(mut g: Game) {
+    g.ball.t += TICK
+    g.ball.x += g.ball.vx * TICK
+    g.ball.y += g.ball.vy * TICK
+    g.ball.z += g.ball.vz * TICK
+    g.ball.vz -= GRAVITY * TICK
+}
+
+priv fn Game.caught_by(mut g: Game, i: u64) {
+    g.caught = true
+    g.catch_x = g.men[i].x
+    g.give(i)
+    g.cue(.Catch)
+}
+
+priv fn Game.pass_flight(mut g: Game) {
+    g.fly()
+    let foes = other(g.poss) * 11
+    if g.ball.t > 0.12 && g.ball.t < g.ball.total - 0.1 && g.ball.z < 2.5 {
+        for s in 0..11 {
+            let i = foes + s
+            let m = g.men[i]
+            if m.down > 0.0 || m.cool > 0.0 || m.lock != NONE { continue }
+            if gap(m.x, m.y, g.ball.x, g.ball.y) < 0.85 {
+                g.men[i].cool = 1.0
+                if g.chance(0.30) {
+                    g.star = i
+                    if g.chance(0.16) {
+                        g.caught_by(i)
+                    } else {
+                        g.whistle(.Incomplete, g.los, g.spot_y, g.poss)
+                    }
+                    return
+                }
+            }
+        }
+    }
+    if g.ball.t < g.ball.total { return }
+    let to = g.ball.target
+    if to == NONE {
+        g.whistle(.Incomplete, g.los, g.spot_y, g.poss)
+        return
+    }
+    let r = g.men[to]
+    let reach = gap(r.x, r.y, g.ball.x, g.ball.y)
+    let (foe, tight) = g.nearest_foe(g.ball.x, g.ball.y, g.poss)
+    let guard = if foe == NONE { 0.0 } else { g.men[foe].skill }
+    let inside = g.ball.y > 0.3 && g.ball.y < WIDTH - 0.3 && g.ball.x > 0.3 && g.ball.x < 119.7
+    g.star = to
+    if reach < 2.0 && inside {
+        let p = 0.94 + (r.skill - 0.7) * 0.4 - reach * 0.12
+        if tight < 2.2 { p -= (2.2 - tight) * (0.12 + guard * 0.18) }
+        if gap(g.ball.x, g.ball.y, g.men[g.poss * 11].x, g.men[g.poss * 11].y) > 26.0 { p -= 0.07 }
+        if g.chance(clamp(p, 0.08, 0.97)) {
+            g.men[to].x = r.x * 0.5 + g.ball.x * 0.5
+            g.men[to].y = r.y * 0.5 + g.ball.y * 0.5
+            g.caught_by(to)
+            return
+        }
+        if tight < 1.1 && g.foul == .Clean && !g.trying && g.chance(0.10) {
+            g.foul = .Interference
+            g.foul_side = other(g.poss)
+            g.foul_spot = g.ball.x
+            g.cue(.Flag)
+        }
+    }
+    if foe != NONE && inside && tight < 1.5 && g.chance((if reach < 2.0 { 0.10 } else { 0.30 }) + (guard - 0.6) * 0.3) {
+        g.star = foe
+        g.caught_by(foe)
+        return
+    }
+    g.whistle(.Incomplete, g.los, g.spot_y, g.poss)
+}
+
+/// Sends a kick off with the power and drift the meter settled on.
+pub fn Game.strike(mut g: Game) {
+    let d = dir(g.poss)
+    let leg = CLUBS[g.club[g.poss]].leg
+    let power = clamp(g.kick_power, 0.3, 1.0) + leg
+    let k = g.men[g.poss * 11]
+    let x = if g.kind == .Punt { k.x } else if g.kind == .FieldGoal { g.los - d * 7.0 } else { g.los }
+    let y = if g.kind == .Punt { k.y } else { g.spot_y }
+    let base: f64 = if g.kind == .FieldGoal { std.f64.atan2(MID - y, std.f64.abs(goal(g.poss) + d * 10.0 - x)) } else { 0.0 }
+    // Seen from the kicker, a positive angle goes right, which is +y for team 0.
+    let angle = base * d + g.aim + g.kick_drift * 0.17
+    let far = match g.kind {
+        .Kickoff => 74.0 * power
+        .Punt => 60.0 * power
+        _ => 72.0 * power
+    }
+    let total = match g.kind {
+        .Kickoff => 2.3 + 1.7 * power
+        .Punt => 2.5 + 1.8 * power
+        _ => 1.5 + 1.7 * power
+    }
+    g.ball.x = x
+    g.ball.y = y
+    g.ball.z = 0.3
+    g.ball.tx = x + d * std.f64.cos(angle) * far
+    g.ball.ty = y + d * std.f64.sin(angle) * far
+    g.ball.t = 0.0
+    g.ball.total = total
+    g.ball.vx = (g.ball.tx - x) / total
+    g.ball.vy = (g.ball.ty - y) / total
+    g.ball.vz = (0.5 * GRAVITY * total * total) / total
+    g.ball.holder = NONE
+    g.meter_stage = 3
+    g.start_flow(.Kicked)
+    g.cue(.Kick)
+}
+
+priv fn Game.kick_flight(mut g: Game) {
+    g.fly()
+    let d = dir(g.poss)
+    if g.kind == .FieldGoal {
+        let line = goal(g.poss) + d * 10.0
+        if d * (g.ball.x - line) >= 0.0 {
+            let good = std.f64.abs(g.ball.y - MID) < POST_HALF && g.ball.z > BAR
+            g.star = g.poss * 11
+            g.whistle(if good { .FieldGoalGood } else { .FieldGoalMissed }, g.los - d * 7.0, g.spot_y, g.poss)
+        } else if g.ball.z <= 0.0 {
+            g.star = g.poss * 11
+            g.whistle(.FieldGoalMissed, g.los - d * 7.0, g.spot_y, g.poss)
+        }
+        return
+    }
+    if g.ball.t < g.ball.total { return }
+    let side = other(g.poss)
+    let x = g.ball.tx
+    let y = g.ball.ty
+    if yards_out(side, x) <= 0.0 {
+        g.whistle(.Touchback, x, y, side)
+        return
+    }
+    if y < 0.0 || y > WIDTH {
+        g.whistle(.KickOutOfBounds, x, y, side)
+        return
+    }
+    let r = g.men[side * 11 + 10]
+    let (_, near) = g.nearest_foe(x, y, side)
+    if gap(r.x, r.y, x, y) > 3.5 || (g.kind == .Punt && near < 4.0) {
+        g.star = side * 11 + 10
+        g.whistle(.FairCatch, x, y, side)
+        return
+    }
+    g.give(side * 11 + 10)
+    g.cue(.Catch)
+}
+
+/// The person's buttons during a live play.
+priv fn Game.obey(mut g: Game) {
+    if g.human == NONE || g.controlled == NONE { return }
+    let i = g.controlled
+    let m = g.men[i]
+    let moving = std.f64.hypot(m.vx, m.vy)
+    if g.held(SPRINT) && moving > 4.0 {
+        g.stamina = std.f64.max(g.stamina - TICK * 0.17, 0.0)
+    } else {
+        g.stamina = std.f64.min(g.stamina + TICK * 0.12, 1.0)
+    }
+    if g.ball.holder == i && g.flow == .Pocket {
+        let style = PLAYS[g.off_call % 14].style
+        if style != .Pass && style != .PlayAction { return }
+        if g.hit(AWAY) {
+            g.throw_to(NONE, true)
+            return
+        }
+        for s in 1..6 {
+            if g.hit(THROW << (s - 1).to_u32()) {
+                g.throw_to(g.poss * 11 + s, g.held(LOB))
+                return
+            }
+        }
+        return
+    }
+    if m.down > 0.0 || m.burst > 0.0 { return }
+    if g.ball.holder == i {
+        if g.hit(ACTION) && moving > 1.0 {
+            g.men[i].burst = 0.32
+            g.men[i].diving = true
+        } else if g.hit(TRICK) && m.cool <= 0.0 {
+            g.men[i].burst = 0.42
+            g.men[i].cool = 1.3
+            g.stamina = std.f64.max(g.stamina - 0.12, 0.0)
+            g.cue(.Juke)
+        }
+        return
+    }
+    if side_of(i) == g.ball_side() { return }
+    if g.hit(ACTION) && m.lock == NONE && moving > 1.0 {
+        g.men[i].burst = 0.34
+        g.men[i].diving = true
+        let v = std.f64.max(moving, 0.1)
+        g.men[i].vx = m.vx / v * m.top * 1.2
+        g.men[i].vy = m.vy / v * m.top * 1.2
+    } else if g.hit(TRICK) && m.lock == NONE {
+        g.switch_man()
+    }
+}
+
+/// Hands the person the defender closest to the ball.
+pub fn Game.switch_man(mut g: Game) {
+    let x = if g.flow == .Air { g.ball.tx } else { g.ball.x }
+    let y = if g.flow == .Air { g.ball.ty } else { g.ball.y }
+    let best = g.controlled
+    let near: f64 = 1000.0
+    for s in 0..11 {
+        let i = g.human * 11 + s
+        let m = g.men[i]
+        if i == g.controlled || m.down > 0.0 || m.lock != NONE { continue }
+        let r = gap(m.x, m.y, x, y)
+        if r < near {
+            near = r
+            best = i
+        }
+    }
+    g.controlled = best
+}
+
+/// Keeps the ball with whoever has it. It catches up quickly, so a snap, a
+/// handoff or a toss looks like one.
+priv fn Game.carry_ball(mut g: Game) {
+    let h = g.ball.holder
+    if h == NONE { return }
+    let m = g.men[h]
+    let tx = m.x + std.f64.cos(m.face) * 0.3
+    let ty = m.y + std.f64.sin(m.face) * 0.3
+    let far = gap(tx, ty, g.ball.x, g.ball.y)
+    let most = 24.0 * TICK
+    let part: f64 = if far > most { most / far } else { 1.0 }
+    g.ball.x += (tx - g.ball.x) * part
+    g.ball.y += (ty - g.ball.y) * part
+    let tz: f64 = if m.down > 0.0 { 0.25 } else { 1.15 }
+    g.ball.z += (tz - g.ball.z) * 0.25
+}
+
+priv fn Game.pocket(mut g: Game) {
+    let play = PLAYS[g.off_call % 14]
+    let q = g.poss * 11
+    let d = dir(g.poss)
+    match play.style {
+        .Sneak => if g.t > 0.15 { g.give(q) }
+        .Kneel => if g.t > 0.9 {
+            g.men[q].down = 1.5
+            g.star = q
+            g.whistle(.Kneel, g.los - d * 1.0, g.spot_y, g.poss)
+        }
+        .Handoff | .Draw => {
+            let ready: f64 = if play.style == .Draw { 1.0 } else { 0.3 }
+            if g.t > ready && (apart(g.men[q], g.men[q + 1]) < 1.9 || g.t > ready + 0.9) {
+                g.give(q + 1)
+                g.cue(.Handoff)
+            }
+        }
+        _ => {
+            // Past the line he's a runner like anybody else.
+            if d * (g.men[q].x - g.los) > 0.3 { g.give(q) } else if g.auto(g.poss) { g.read_field() }
+        }
+    }
+}
+
+/// One tick of a live play.
+pub fn Game.live(mut g: Game) {
+    g.flow_t += TICK
+    g.obey()
+    if g.phase != .Live { return }
+    g.pick_blocks()
+    g.grapple()
+    g.move_men()
+    match g.flow {
+        .Pocket => g.pocket()
+        .Air => g.pass_flight()
+        .Kicked => g.kick_flight()
+        .Run => {
+            let h = g.ball.holder
+            if h != NONE && g.auto(side_of(h)) && g.men[h].cool <= 0.0 {
+                let c = g.men[h]
+                let (_, near) = g.nearest_foe(c.x, c.y, side_of(h))
+                if near < 2.2 && g.chance(TICK * 1.1) {
+                    g.men[h].burst = 0.4
+                    g.men[h].cool = 1.8
+                }
+            }
+        }
+    }
+    if g.phase != .Live { return }
+    g.carry_ball()
+    g.boundaries()
+    if g.phase != .Live { return }
+    g.tackles()
+    if g.phase == .Live && g.t > 25.0 { g.down_at(.Tackle, g.ball.x, g.ball.y, g.ball_side()) }
+}

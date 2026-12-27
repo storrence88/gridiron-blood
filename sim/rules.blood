@@ -1,0 +1,527 @@
+namespace gridiron
+
+// Downs, distance, scoring, penalties and the clock.
+
+const DEFAULT_CALL: u64 = 1
+
+pub fn new_game(seed: u64, human: u64, level: u64, minutes: f64, home: u64, away: u64) -> Game {
+    let man = Man {
+        x: 60.0, y: MID, vx: 0.0, vy: 0.0, face: 0.0, top: 8.0, power: 0.5, skill: 0.5,
+        ax: 60.0, ay: MID, bx: 0.0, by: 0.0, leg: 0, settle: false, job: .Idle, who: NONE,
+        lock: NONE, free: 0.0, cool: 0.0, down: 0.0, burst: 0.0, diving: false
+    }
+    let zero = Tally { rush: 0, pass: 0, attempts: 0, completions: 0, firsts: 0, turnovers: 0, sacks: 0, flags: 0, carries: 0, plays: 0 }
+    let g = Game {
+        rng: seed ^ 88172645463325252, phase: .PlayCall, kind: .Kickoff, flow: .Pocket, outcome: .Nothing,
+        foul: .Clean, next: .Kickoff,
+        ball: Ball { x: 60.0, y: MID, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, t: 0.0, total: 0.0, tx: 0.0, ty: 0.0, holder: NONE, target: NONE },
+        men: [man; 22], tally: [zero; 2], score: [0, 0], timeouts: [3, 3], club: [home % 8, away % 8],
+        human, controlled: NONE, level, poss: 0, opened: 0, quarter: 1, quarter_len: minutes * 60.0,
+        clock: minutes * 60.0, running: false, play_clock: 30.0, down: 1, los: 45.0, first: 55.0, spot_y: MID,
+        trying: false, off_call: 0, def_call: 0, off_ready: false, def_ready: false, t: 0.0, flow_t: 0.0,
+        snap_delay: 2.0, thrown: false, catch_x: 0.0, caught: false, foul_side: 0, foul_spot: 0.0,
+        foul_accepted: false, gain: 0, star: NONE, scorer: NONE, was_first: false, meter_stage: 0, meter: 0.0,
+        kick_power: 0.0, kick_drift: 0.0, aim: 0.0, stick_x: 0.0, stick_y: 0.0, buttons: 0, pressed: 0,
+        stamina: 1.0, cues: [.Silence; 8], cue_count: 0, end_x: 0.0, end_y: 0.0, end_side: 0
+    }
+    if g.rng == 0 { g.rng = 1 }
+    for _ in 0..8 { let _ = g.rand() }
+    g.poss = if g.chance(0.5) { 0 } else { 1 }
+    g.opened = other(g.poss)
+    g.huddle()
+    g
+}
+
+/// Starts the next huddle, or goes straight to the kick for a kickoff.
+pub fn Game.huddle(mut g: Game) {
+    g.t = 0.0
+    g.outcome = .Nothing
+    g.foul = .Clean
+    g.foul_accepted = false
+    g.off_ready = false
+    g.def_ready = false
+    g.caught = false
+    g.thrown = false
+    g.star = NONE
+    g.play_clock = 30.0
+    g.flow = .Pocket
+    if g.next == .Kickoff || g.next == .FreeKick {
+        let own: f64 = if g.next == .Kickoff { 35.0 } else { 20.0 }
+        g.los = goal(other(g.poss)) + dir(g.poss) * own
+        g.first = g.los
+        g.spot_y = MID
+        g.kind = .Kickoff
+        g.running = false
+        g.off_call = 0
+        g.line_up()
+        g.gather()
+        g.controlled = if g.human == g.poss { g.poss * 11 } else if g.human == NONE { NONE } else { g.human * 11 + 10 }
+        g.phase = .PreSnap
+        g.snap_delay = 1.6
+        return
+    }
+    g.kind = .Scrimmage
+    g.off_call = 0
+    g.def_call = 0
+    g.line_up()
+    g.gather()
+    g.phase = .PlayCall
+}
+
+/// Records a side's call. The play lines up once both are in.
+pub fn Game.call(mut g: Game, side: u64, play: u64) {
+    if g.phase != .PlayCall { return }
+    if side == g.poss {
+        g.off_call = if play > CALL_KICK { 0 } else { play }
+        g.off_ready = true
+    } else {
+        g.def_call = play % 7
+        g.def_ready = true
+    }
+    if !(g.off_ready && g.def_ready) { return }
+    if g.running && g.auto(g.poss) {
+        // The computer doesn't make anyone sit through its huddles.
+        let late = g.quarter >= 4 && g.clock < 240.0
+        let lead = g.lead_of(g.poss)
+        let burn: f64 = if late && lead > 0 { 21.0 } else if g.clock < 120.0 && lead <= 0 { 3.0 } else { 10.0 }
+        g.clock = std.f64.max(g.clock - burn * g.quarter_len / 900.0 * 2.0, 0.0)
+    }
+    g.line_up()
+    g.controlled = if g.human == NONE { NONE } else if g.human == g.poss { g.poss * 11 } else { g.human * 11 + 5 }
+    g.phase = .PreSnap
+    g.t = 0.0
+    g.snap_delay = 1.5 + g.rand() * 1.3
+}
+
+pub fn Game.timeout(mut g: Game, side: u64) -> bool {
+    let open = g.phase == .PlayCall || g.phase == .PreSnap || g.phase == .Dead
+    if !open || !g.running || g.timeouts[side] <= 0 { return false }
+    g.timeouts[side] -= 1
+    g.running = false
+    g.play_clock = 30.0
+    g.cue(.Whistle)
+    true
+}
+
+priv fn Game.dead_ball_foul(mut g: Game, f: Foul, side: u64) {
+    g.foul = f
+    g.foul_side = side
+    g.cue(.Flag)
+    g.whistle(.DeadBallFoul, g.los, g.spot_y, g.poss)
+}
+
+priv fn Game.snap(mut g: Game) {
+    g.t = 0.0
+    if g.kind == .Scrimmage && !g.trying {
+        if g.chance(0.009) {
+            g.dead_ball_foul(.FalseStart, g.poss)
+            return
+        }
+        let d = dir(g.poss)
+        let jumped = g.controlled != NONE && g.human == other(g.poss) && d * (g.men[g.controlled].x - g.los) < 0.0
+        if jumped || g.chance(0.010) {
+            g.foul = .Offside
+            g.foul_side = other(g.poss)
+            g.cue(.Flag)
+        } else if g.chance(0.013) {
+            g.foul = .Holding
+            g.foul_side = g.poss
+            g.cue(.Flag)
+        }
+        g.tally[g.poss].plays += 1
+    }
+    g.assign()
+    g.phase = .Live
+    if g.kind == .Scrimmage {
+        g.running = !g.trying
+        g.ball.holder = g.poss * 11
+        g.start_flow(.Pocket)
+        g.cue(.Snap)
+    } else {
+        g.strike()
+    }
+}
+
+priv fn Game.pre_snap(mut g: Game) {
+    for i in 0..22 {
+        let m = g.men[i]
+        if i == g.controlled && g.human == other(g.poss) && g.kind == .Scrimmage && g.t > 0.8 {
+            // The person can shift his own defender around before the snap.
+            m.vx = g.stick_y * 5.0
+            m.vy = g.stick_x * 5.0
+            m.x += m.vx * TICK
+            m.y = clamp(m.y + m.vy * TICK, 0.5, WIDTH - 0.5)
+        } else {
+            let far = gap(m.x, m.y, m.ax, m.ay)
+            let v = std.f64.max(9.0, far * 2.2)
+            if far <= v * TICK {
+                m.x = m.ax
+                m.y = m.ay
+                m.vx = 0.0
+                m.vy = 0.0
+            } else {
+                m.vx = (m.ax - m.x) / far * v
+                m.vy = (m.ay - m.y) / far * v
+                m.x += m.vx * TICK
+                m.y += m.vy * TICK
+            }
+        }
+        let front = if side_of(i) == g.poss { dir(g.poss) } else { -dir(g.poss) }
+        m.face = if std.f64.hypot(m.vx, m.vy) > 1.0 { std.f64.atan2(m.vy, m.vx) } else if front > 0.0 { 0.0 } else { std.f64.PI }
+        g.men[i] = m
+    }
+    if g.kind != .Scrimmage {
+        if g.auto(g.poss) {
+            if g.t > g.snap_delay {
+                g.auto_kick()
+                g.snap()
+            }
+        } else {
+            g.work_meter()
+        }
+        return
+    }
+    if g.auto(g.poss) {
+        if g.t > g.snap_delay { g.snap() }
+    } else if g.hit(ACTION) && g.t > 0.7 {
+        g.snap()
+    } else if g.play_clock <= 0.0 {
+        g.dead_ball_foul(.DelayOfGame, g.poss)
+    }
+}
+
+/// Three presses: start, set the power, set the accuracy.
+priv fn Game.work_meter(mut g: Game) {
+    match g.meter_stage {
+        0 => {
+            g.aim = clamp(g.aim + g.stick_x * TICK * 0.3, -0.35, 0.35)
+            if g.hit(ACTION) && g.t > 0.4 { g.meter_stage = 1 }
+        }
+        1 => {
+            g.meter = std.f64.min(g.meter + TICK / 1.15, 1.0)
+            if g.hit(ACTION) || g.meter >= 1.0 {
+                g.kick_power = g.meter
+                g.meter_stage = 2
+                g.meter = 1.0
+            }
+        }
+        2 => {
+            // Harder levels swing faster.
+            g.meter -= TICK * (1.5 + g.level.to_f64() * 0.35)
+            if g.hit(ACTION) || g.meter <= -1.0 {
+                g.kick_drift = clamp(g.meter, -1.0, 1.0)
+                g.snap()
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Game.take_flag(mut g: Game, out: Outcome, x: f64, side: u64) -> bool {
+    if g.foul == .Clean || g.trying { return false }
+    if out == .DeadBallFoul { return true }
+    let d = dir(g.poss)
+    let kept = side == g.poss
+    let raw = if out == .Incomplete { 0.0 } else { d * (x - g.los) }
+    let made = kept && (out == .Touchdown || d * (x - g.first) >= 0.0)
+    if g.foul_side == g.poss {
+        if !kept || out == .Safety { return false }
+        return !(raw < -6.0 || (g.down == 4 && !made))
+    }
+    if !kept { return true }
+    if out == .Touchdown { return false }
+    let worth = if g.foul == .Interference { d * (g.foul_spot - g.los) } else { 5.0 }
+    raw < worth && !made
+}
+
+/// Ends the play: decides the flag, puts up the points and keeps the book.
+pub fn Game.whistle(mut g: Game, out: Outcome, x: f64, y: f64, side: u64) {
+    let d = dir(g.poss)
+    g.phase = .Dead
+    g.t = 0.0
+    g.end_x = x
+    g.end_y = y
+    g.end_side = side
+    g.outcome = out
+    g.was_first = false
+    g.cue(.Whistle)
+    g.foul_accepted = g.take_flag(out, x, side)
+    let raw = d * (x - g.los)
+    g.gain = if out == .Incomplete { 0 } else { std.f64.round(raw).to_i32() }
+    if g.foul != .Clean && g.foul_accepted {
+        g.tally[g.foul_side].flags += 1
+        g.running = false
+        return
+    }
+    let kept = side == g.poss
+    if g.kind == .Scrimmage && !g.trying { g.keep_book(out, kept) }
+    if g.trying {
+        if out == .FieldGoalGood && kept {
+            g.score[side] += 1
+            g.outcome = .TryGood
+            g.cue(.Score)
+        } else if out == .Touchdown && kept {
+            g.score[side] += 2
+            g.outcome = .TryGood
+            g.cue(.Score)
+        } else {
+            g.outcome = .TryFailed
+        }
+        return
+    }
+    match out {
+        .Touchdown => {
+            g.score[side] += 6
+            g.scorer = side
+            g.cue(.Score)
+        }
+        .FieldGoalGood => {
+            g.score[side] += 3
+            g.scorer = side
+            g.cue(.Score)
+        }
+        .Safety => {
+            g.score[other(side)] += 2
+            g.scorer = other(side)
+            g.cue(.Score)
+        }
+        _ => {
+            if g.kind == .Scrimmage && kept {
+                if out != .Incomplete && raw >= g.to_go() {
+                    g.was_first = true
+                    g.tally[side].firsts += 1
+                } else if g.down >= 4 {
+                    g.outcome = .Downs
+                }
+            }
+            if g.gain >= 20 && kept && g.kind == .Scrimmage { g.cue(.BigPlay) }
+        }
+    }
+}
+
+priv fn Game.keep_book(mut g: Game, out: Outcome, kept: bool) {
+    if g.thrown {
+        g.tally[g.poss].attempts += 1
+        if kept && g.caught {
+            g.tally[g.poss].completions += 1
+            g.tally[g.poss].pass += g.gain
+        }
+    } else if out == .Sack {
+        g.tally[g.poss].pass += g.gain
+        g.tally[other(g.poss)].sacks += 1
+    } else if out != .Kneel {
+        g.tally[g.poss].carries += 1
+        if kept { g.tally[g.poss].rush += g.gain }
+    }
+    if !kept {
+        g.tally[g.poss].turnovers += 1
+        if g.thrown && g.outcome != .Fumble && g.outcome != .Touchdown && g.outcome != .Touchback { g.outcome = .Interception }
+    }
+}
+
+priv fn Game.new_series(mut g: Game, side: u64, x: f64) {
+    g.poss = side
+    g.los = clamp(x, 11.0, 109.0)
+    g.set_downs()
+}
+
+priv fn Game.set_downs(mut g: Game) {
+    let d = dir(g.poss)
+    g.down = 1
+    g.first = if g.to_goal() <= 10.0 { goal(g.poss) } else { g.los + d * 10.0 }
+}
+
+priv fn Game.enforce(mut g: Game) {
+    let d = dir(g.poss)
+    if g.foul_side == g.poss {
+        let loss: f64 = if g.foul == .Holding { 10.0 } else { 5.0 }
+        g.los -= d * std.f64.min(loss, yards_out(g.poss, g.los) * 0.5)
+        return
+    }
+    if g.foul == .Interference {
+        g.los = if yards_out(g.poss, g.foul_spot) >= 99.0 { goal(g.poss) - d * 1.0 } else { g.foul_spot }
+        g.set_downs()
+        return
+    }
+    g.los += d * std.f64.min(5.0, g.to_goal() * 0.5)
+    if d * (g.first - g.los) <= 0.01 { g.set_downs() }
+}
+
+/// Works out who has the ball where, once the whistle has settled.
+priv fn Game.settle(mut g: Game) {
+    let d = dir(g.poss)
+    let was_try = g.trying
+    g.next = .Scrimmage
+    if g.end_y > 0.0 && g.outcome != .Incomplete && !g.foul_accepted { g.spot_y = clamp(g.end_y, 23.58, 29.75) }
+    if g.foul_accepted {
+        g.enforce()
+    } else if g.trying {
+        g.trying = false
+        g.next = .Kickoff
+    } else {
+        let side = g.end_side
+        match g.outcome {
+            .Touchdown => {
+                g.poss = side
+                g.trying = true
+                g.los = goal(side) - dir(side) * 2.0
+                g.first = goal(side)
+                g.spot_y = MID
+                g.down = 1
+                g.running = false
+            }
+            .Safety => {
+                g.poss = side
+                g.next = .FreeKick
+                g.running = false
+            }
+            .FieldGoalGood => {
+                g.next = .Kickoff
+                g.running = false
+            }
+            .FieldGoalMissed => {
+                let to = other(g.poss)
+                let x = g.los - d * 7.0
+                g.new_series(to, if yards_out(to, x) < 20.0 { goal(g.poss) + dir(to) * 20.0 } else { x })
+                g.running = false
+            }
+            .Touchback => {
+                let out: f64 = if g.kind == .Kickoff { 30.0 } else { 20.0 }
+                g.new_series(side, goal(other(side)) + dir(side) * out)
+                g.running = false
+            }
+            .KickOutOfBounds => {
+                g.new_series(side, if g.kind == .Kickoff { goal(other(side)) + dir(side) * 40.0 } else { g.end_x })
+                g.running = false
+            }
+            .Incomplete => {
+                g.down += 1
+                g.running = false
+            }
+            .Downs => {
+                let x = if g.thrown && !g.caught { g.los } else { g.end_x }
+                g.new_series(other(g.poss), x)
+                g.running = false
+            }
+            _ => {
+                if g.kind != .Scrimmage || side != g.poss {
+                    g.new_series(side, g.end_x)
+                    g.running = false
+                } else {
+                    g.los = clamp(g.end_x, 10.5, 109.5)
+                    if g.was_first { g.set_downs() } else { g.down += 1 }
+                    if g.outcome == .OutOfBounds { g.running = false }
+                }
+            }
+        }
+    }
+    if g.quarter == 5 && g.score[0] != g.score[1] {
+        g.finish()
+        return
+    }
+    if g.clock <= 0.0 && !g.trying && !(g.foul_accepted && was_try) {
+        g.next_quarter()
+        return
+    }
+    g.huddle()
+}
+
+priv fn Game.finish(mut g: Game) {
+    g.phase = .Final
+    g.t = 0.0
+    g.cue(.Score)
+}
+
+priv fn Game.next_quarter(mut g: Game) {
+    g.running = false
+    if g.quarter >= 5 || (g.quarter == 4 && g.score[0] != g.score[1]) {
+        g.finish()
+        return
+    }
+    g.quarter += 1
+    g.clock = g.quarter_len
+    if g.quarter == 3 {
+        // Whoever received to open the game kicks to open the second half.
+        g.poss = g.opened
+        g.next = .Kickoff
+        g.timeouts = [3, 3]
+        g.trying = false
+    } else if g.quarter == 5 {
+        g.poss = if g.chance(0.5) { 0 } else { 1 }
+        g.next = .Kickoff
+        g.timeouts = [2, 2]
+        g.trying = false
+    }
+    g.huddle()
+}
+
+priv fn Game.play_call(mut g: Game) {
+    if g.t < 0.35 { return }
+    if !g.off_ready && g.auto(g.poss) {
+        let c = g.call_offense()
+        g.call(g.poss, c)
+    }
+    if g.phase == .PlayCall && !g.def_ready && g.auto(other(g.poss)) {
+        let c = g.call_defense()
+        g.call(other(g.poss), c)
+    }
+    if g.phase != .PlayCall { return }
+    // Trailing late, the computer stops the clock.
+    for side in 0..2 {
+        if g.auto(side) && g.running && g.half_late() && g.lead_of(side) < 0 && g.chance(0.02) {
+            let _ = g.timeout(side)
+        }
+    }
+    if g.play_clock <= 0.0 {
+        if !g.off_ready {
+            g.dead_ball_foul(.DelayOfGame, g.poss)
+        } else {
+            g.call(other(g.poss), DEFAULT_CALL)
+        }
+    }
+}
+
+priv fn Game.half_late(g: Game) -> bool { (g.quarter == 2 || g.quarter == 4) && g.clock < 100.0 }
+
+/// Advances the game by one sixtieth of a second.
+pub fn Game.tick(mut g: Game, buttons: u32, stick_x: f64, stick_y: f64) {
+    g.pressed = buttons & ~g.buttons
+    g.buttons = buttons
+    let n = std.f64.max(std.f64.hypot(stick_x, stick_y), 1.0)
+    g.stick_x = stick_x / n
+    g.stick_y = stick_y / n
+    g.t += TICK
+    let counting = g.running && (g.phase == .Live || g.phase == .PlayCall || g.phase == .PreSnap || g.phase == .Dead)
+    if g.phase == .Live && g.kind == .Kickoff && g.flow == .Run { g.running = true }
+    if g.phase == .Live && g.kind == .Punt { g.running = true }
+    if counting && g.clock > 0.0 {
+        g.clock = std.f64.max(g.clock - TICK, 0.0)
+        if g.clock <= 0.0 && (g.phase == .PlayCall || g.phase == .PreSnap) && !g.trying {
+            g.next_quarter()
+            return
+        }
+    }
+    match g.phase {
+        .PlayCall => {
+            g.play_clock -= TICK
+            g.play_call()
+        }
+        .PreSnap => {
+            g.play_clock -= TICK
+            g.pre_snap()
+        }
+        .Live => g.live()
+        .Dead => {
+            // Let everyone coast to a stop.
+            for i in 0..22 {
+                g.men[i].vx *= 0.94
+                g.men[i].vy *= 0.94
+                g.men[i].x += g.men[i].vx * TICK
+                g.men[i].y += g.men[i].vy * TICK
+            }
+            let wait: f64 = if g.outcome == .Touchdown { 3.6 } else { 2.4 }
+            if g.t > wait || (g.t > 0.7 && g.hit(ACTION)) { g.settle() }
+        }
+        .Final => {}
+    }
+}

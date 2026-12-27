@@ -1,0 +1,115 @@
+namespace gridiron
+
+// What the page calls. The page owns the memory; every call gets the game by pointer.
+
+/// Doubles in a view: a header, then `VIEW_MAN` for each of the 22 men.
+const VIEW_HEAD: u64 = 80
+const VIEW_MAN: u64 = 8
+
+@export("gb_game_size")
+pub fn api_game_size() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("gb_view_len")
+pub fn api_view_len() -> u32 { (VIEW_HEAD + VIEW_MAN * 22).to_u32() }
+
+/// `human` is 0 or 1 for the side the person plays, or 99 to watch the computer play itself.
+@export("gb_start")
+pub fn api_start(mut g: Game, seed: u32, human: u32, level: u32, minutes: f64, home: u32, away: u32) {
+    g = new_game(seed.to_u64() * 2654435761 + 1, human.to_u64(), level.to_u64(), minutes, home.to_u64(), away.to_u64())
+}
+
+@export("gb_tick")
+pub fn api_tick(mut g: Game, buttons: u32, stick_x: f64, stick_y: f64) { g.tick(buttons, stick_x, stick_y) }
+
+@export("gb_call")
+pub fn api_call(mut g: Game, play: u32) {
+    if g.human != NONE { g.call(g.human, play.to_u64()) }
+}
+
+@export("gb_timeout")
+pub fn api_timeout(mut g: Game) -> u32 {
+    if g.human != NONE && g.timeout(g.human) { 1 } else { 0 }
+}
+
+priv fn flag(b: bool) -> f64 { if b { 1.0 } else { 0.0 } }
+
+@export("gb_view")
+pub fn api_view(g: Game, mut out: [f64]) {
+    out[0] = g.phase.code()
+    out[1] = g.kind.code()
+    out[2] = g.flow.code()
+    out[3] = g.outcome.code()
+    out[4] = g.foul.code()
+    out[5] = g.next.code()
+    out[6] = g.t
+    out[7] = g.poss.to_f64()
+    out[8] = g.score[0].to_f64()
+    out[9] = g.score[1].to_f64()
+    out[10] = g.quarter.to_f64()
+    out[11] = g.clock
+    out[12] = g.play_clock
+    out[13] = flag(g.running)
+    out[14] = g.down.to_f64()
+    out[15] = g.los
+    out[16] = g.first
+    out[17] = g.spot_y
+    out[18] = flag(g.trying)
+    out[19] = g.off_call.to_f64()
+    out[20] = g.def_call.to_f64()
+    out[21] = flag(g.off_ready)
+    out[22] = flag(g.def_ready)
+    out[23] = g.controlled.to_f64()
+    out[24] = g.gain.to_f64()
+    out[25] = g.star.to_f64()
+    out[26] = flag(g.was_first)
+    out[27] = g.end_side.to_f64()
+    out[28] = g.foul_side.to_f64()
+    out[29] = flag(g.foul_accepted)
+    out[30] = g.meter_stage.to_f64()
+    out[31] = g.meter
+    out[32] = g.kick_power
+    out[33] = g.aim
+    out[34] = g.stamina
+    out[35] = g.timeouts[0].to_f64()
+    out[36] = g.timeouts[1].to_f64()
+    out[37] = g.ball.x
+    out[38] = g.ball.y
+    out[39] = g.ball.z
+    out[40] = g.ball.vx
+    out[41] = g.ball.vy
+    out[42] = g.ball.vz
+    out[43] = g.ball.tx
+    out[44] = g.ball.ty
+    out[45] = g.ball.holder.to_f64()
+    out[46] = g.ball.target.to_f64()
+    out[47] = g.cue_count.to_f64()
+    for i in 0..8 { out[48 + i] = g.cues[i].code() }
+    out[56] = flag(g.caught)
+    out[57] = flag(g.thrown)
+    for s in 0..2 {
+        let b = 58 + s * 10
+        let t = g.tally[s]
+        out[b] = t.rush.to_f64()
+        out[b + 1] = t.pass.to_f64()
+        out[b + 2] = t.attempts.to_f64()
+        out[b + 3] = t.completions.to_f64()
+        out[b + 4] = t.firsts.to_f64()
+        out[b + 5] = t.turnovers.to_f64()
+        out[b + 6] = t.sacks.to_f64()
+        out[b + 7] = t.flags.to_f64()
+        out[b + 8] = t.carries.to_f64()
+        out[b + 9] = t.plays.to_f64()
+    }
+    for i in 0..22 {
+        let b = VIEW_HEAD + i * VIEW_MAN
+        let m = g.men[i]
+        out[b] = m.x
+        out[b + 1] = m.y
+        out[b + 2] = m.face
+        out[b + 3] = std.f64.hypot(m.vx, m.vy)
+        out[b + 4] = m.down
+        out[b + 5] = flag(m.lock != NONE)
+        out[b + 6] = m.burst
+        out[b + 7] = m.job.code()
+    }
+}

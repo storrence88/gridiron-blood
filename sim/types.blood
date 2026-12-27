@@ -1,0 +1,325 @@
+namespace gridiron
+
+// Units are yards and seconds. The field runs from x = 0 to x = 120, with goal
+// lines at 10 and 110, and from y = 0 to y = 53.33. Team 0 always attacks +x.
+
+pub const WIDTH: f64 = 53.33
+pub const MID: f64 = 26.665
+pub const TICK: f64 = 0.016666666666666666
+/// "Nobody", for fields that hold a player index.
+pub const NONE: u64 = 99
+
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Phase {
+    PlayCall
+    PreSnap
+    Live
+    Dead
+    Final
+}
+
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Kind {
+    Scrimmage
+    Kickoff
+    Punt
+    FieldGoal
+}
+
+/// What the ball is doing during a live play.
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Flow {
+    /// The quarterback has it behind the line.
+    Pocket
+    /// Somebody is running with it.
+    Run
+    /// A pass is in the air.
+    Air
+    /// A kick is in the air.
+    Kicked
+}
+
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Job {
+    Idle
+    Quarterback
+    Carry
+    Block
+    Route
+    Rush
+    Man
+    Zone
+    Return
+    Cover
+}
+
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Outcome {
+    Nothing
+    Tackle
+    OutOfBounds
+    Incomplete
+    Touchdown
+    Safety
+    Sack
+    Interception
+    Fumble
+    FieldGoalGood
+    FieldGoalMissed
+    Touchback
+    FairCatch
+    TryGood
+    TryFailed
+    Downs
+    Kneel
+    DeadBallFoul
+    KickOutOfBounds
+}
+
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Foul {
+    Clean
+    FalseStart
+    DelayOfGame
+    Offside
+    Holding
+    Interference
+}
+
+/// What happens once the whistle has settled.
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Next {
+    Scrimmage
+    Try
+    Kickoff
+    FreeKick
+}
+
+/// Things the page turns into sound.
+@repr(u32)
+@derive(Copy, Eq)
+pub enum Cue {
+    Silence
+    Snap
+    Throw
+    Catch
+    Hit
+    Whistle
+    Kick
+    Score
+    Flag
+    BigPlay
+    Handoff
+    Juke
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Man {
+    pub x: f64
+    pub y: f64
+    pub vx: f64
+    pub vy: f64
+    pub face: f64
+    /// Top speed in yards a second.
+    pub top: f64
+    /// Strength in the trenches, about 0 to 1.
+    pub power: f64
+    /// Hands, coverage or tackling, about 0 to 1.
+    pub skill: f64
+    /// Where the job sends him: a lineup spot, a route leg or a zone.
+    pub ax: f64
+    pub ay: f64
+    pub bx: f64
+    pub by: f64
+    pub leg: u64
+    pub settle: bool
+    pub job: Job
+    /// The man he covers or blocks.
+    pub who: u64
+    /// The man he is locked up with.
+    pub lock: u64
+    /// Seconds before he can be locked up again.
+    pub free: f64
+    /// Seconds before he can try another tackle.
+    pub cool: f64
+    /// Seconds left on the ground.
+    pub down: f64
+    /// Seconds left of a juke or a dive.
+    pub burst: f64
+    pub diving: bool
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Ball {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub vx: f64
+    pub vy: f64
+    pub vz: f64
+    /// Flight time so far, and in total.
+    pub t: f64
+    pub total: f64
+    /// Where the flight ends.
+    pub tx: f64
+    pub ty: f64
+    pub holder: u64
+    pub target: u64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Tally {
+    pub rush: i32
+    pub pass: i32
+    pub attempts: i32
+    pub completions: i32
+    pub firsts: i32
+    pub turnovers: i32
+    pub sacks: i32
+    pub flags: i32
+    pub carries: i32
+    pub plays: i32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Game {
+    pub rng: u64
+    pub phase: Phase
+    pub kind: Kind
+    pub flow: Flow
+    pub outcome: Outcome
+    pub foul: Foul
+    pub next: Next
+    pub ball: Ball
+    pub men: [Man; 22]
+    pub tally: [Tally; 2]
+    pub score: [i32; 2]
+    pub timeouts: [i32; 2]
+    /// Which entry of `TEAMS` each side plays as.
+    pub club: [u64; 2]
+    /// The side the person plays, or `NONE` when the computer plays both.
+    pub human: u64
+    pub controlled: u64
+    /// 0 easy, 1 normal, 2 hard.
+    pub level: u64
+    pub poss: u64
+    pub opened: u64
+    pub quarter: i32
+    pub quarter_len: f64
+    pub clock: f64
+    pub running: bool
+    pub play_clock: f64
+    pub down: i32
+    pub los: f64
+    pub first: f64
+    pub spot_y: f64
+    pub trying: bool
+    pub off_call: u64
+    pub def_call: u64
+    pub off_ready: bool
+    pub def_ready: bool
+    /// Seconds since the phase, and since the flow, last changed.
+    pub t: f64
+    pub flow_t: f64
+    pub snap_delay: f64
+    /// Set when the ball crossed the line in the air, so it can't be thrown twice.
+    pub thrown: bool
+    pub catch_x: f64
+    pub caught: bool
+    pub foul_side: u64
+    pub foul_spot: f64
+    pub foul_accepted: bool
+    pub gain: i32
+    pub star: u64
+    pub scorer: u64
+    pub was_first: bool
+    /// Kick meter: 0 waiting, 1 power rising, 2 accuracy falling, 3 struck.
+    pub meter_stage: u64
+    pub meter: f64
+    pub kick_power: f64
+    pub kick_drift: f64
+    pub aim: f64
+    pub stick_x: f64
+    pub stick_y: f64
+    pub buttons: u32
+    pub pressed: u32
+    pub stamina: f64
+    pub cues: [Cue; 8]
+    pub cue_count: u64
+    /// Where the last play ended, and which side had the ball.
+    pub end_x: f64
+    pub end_y: f64
+    pub end_side: u64
+}
+
+// Buttons, as the page sends them.
+pub const ACTION: u32 = 1
+pub const SPRINT: u32 = 2
+pub const TRICK: u32 = 4
+pub const THROW: u32 = 8
+pub const LOB: u32 = 256
+pub const AWAY: u32 = 512
+
+pub fn other(side: u64) -> u64 { 1 - side }
+
+pub fn side_of(i: u64) -> u64 { i / 11 }
+
+pub fn slot_of(i: u64) -> u64 { i % 11 }
+
+/// +1 for the side that attacks +x, -1 for the other.
+pub fn dir(side: u64) -> f64 { if side == 0 { 1.0 } else { -1.0 } }
+
+/// The goal line a side is trying to reach.
+pub fn goal(side: u64) -> f64 { if side == 0 { 110.0 } else { 10.0 } }
+
+pub fn gap(ax: f64, ay: f64, bx: f64, by: f64) -> f64 { std.f64.hypot(ax - bx, ay - by) }
+
+pub fn apart(a: Man, b: Man) -> f64 { gap(a.x, a.y, b.x, b.y) }
+
+pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 { std.f64.max(lo, std.f64.min(hi, v)) }
+
+/// Yards from a side's own goal line to `x`.
+pub fn yards_out(side: u64, x: f64) -> f64 { if side == 0 { x - 10.0 } else { 110.0 - x } }
+
+/// Uniform in 0..1.
+@overflow(wrap)
+pub fn Game.rand(mut g: Game) -> f64 {
+    let s: u64 = g.rng
+    s ^= s << 13
+    s ^= s >> 7
+    s ^= s << 17
+    g.rng = s
+    (s >> 12).to_f64() / 4503599627370496.0
+}
+
+pub fn Game.chance(mut g: Game, p: f64) -> bool { g.rand() < p }
+
+/// Roughly normal, mean 0 and deviation 1.
+pub fn Game.wobble(mut g: Game) -> f64 {
+    let sum: f64 = 0.0
+    for _ in 0..6 { sum += g.rand() }
+    (sum - 3.0) * 1.414
+}
+
+pub fn Game.cue(mut g: Game, c: Cue) {
+    g.cues[g.cue_count % 8] = c
+    g.cue_count += 1
+}
+
+/// Whether the computer makes this side's decisions.
+pub fn Game.auto(g: Game, side: u64) -> bool { g.human != side }
+
+pub fn Game.hit(g: Game, b: u32) -> bool { (g.pressed & b) != 0 }
+
+pub fn Game.held(g: Game, b: u32) -> bool { (g.buttons & b) != 0 }

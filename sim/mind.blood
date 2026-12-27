@@ -1,0 +1,317 @@
+namespace gridiron
+
+// What each man wants to do this instant, as a velocity. Nothing here changes the game.
+
+@derive(Copy)
+pub struct Want {
+    pub x: f64
+    pub y: f64
+}
+
+const REST: Want = Want { x: 0.0, y: 0.0 }
+
+priv fn head_for(m: Man, tx: f64, ty: f64, speed: f64) -> Want {
+    let dx = tx - m.x
+    let dy = ty - m.y
+    let far = std.f64.hypot(dx, dy)
+    if far < 0.15 { return REST }
+    let v = std.f64.min(speed, far * 5.0)
+    Want { x: dx / far * v, y: dy / far * v }
+}
+
+/// The side that has the ball, or had it last if it's in the air.
+pub fn Game.ball_side(g: Game) -> u64 {
+    if g.ball.holder != NONE { return side_of(g.ball.holder) }
+    if g.flow == .Kicked && g.kind != .FieldGoal { return other(g.poss) }
+    g.poss
+}
+
+/// Runs at where the carrier is going to be.
+priv fn Game.pursue(g: Game, m: Man, speed: f64) -> Want {
+    let c = g.men[g.ball.holder]
+    let t = std.f64.min(apart(m, c) / std.f64.max(speed, 1.0), 1.6)
+    let t2 = std.f64.min(gap(m.x, m.y, c.x + c.vx * t * 0.8, c.y + c.vy * t * 0.8) / std.f64.max(speed, 1.0), 1.6)
+    let tx = c.x + c.vx * t2 * 0.85
+    let ty = clamp(c.y + c.vy * t2 * 0.85, 0.5, WIDTH - 0.5)
+    let w = head_for(m, tx, ty, speed)
+    // Run through the tackle instead of slowing down for it.
+    let v = std.f64.hypot(w.x, w.y)
+    if v < 0.5 { return w }
+    Want { x: w.x / v * speed, y: w.y / v * speed }
+}
+
+/// Picks the best of a fan of headings: progress, less the danger near each path.
+priv fn Game.carry(g: Game, i: u64) -> Want {
+    let m = g.men[i]
+    let side = side_of(i)
+    let d = dir(side)
+    let foes = other(side) * 11
+    let speed = m.top * 0.96
+    let play = PLAYS[g.off_call % 14]
+    let following = g.kind == .Scrimmage && side == g.poss && !g.caught && slot_of(i) == 1 && d * (m.x - g.los) < 1.2
+    let best: f64 = -1000000.0
+    let out = Want { x: d * speed, y: 0.0 }
+    for k in 0..15 {
+        let a = (k.to_f64() - 7.0) * 0.2
+        let hx = std.f64.cos(a) * d
+        let hy = std.f64.sin(a)
+        let worth = std.f64.cos(a) * 1.5
+        if following {
+            let aim_y = clamp(g.spot_y + d * play.lane, 3.0, WIDTH - 3.0)
+            let lx = g.los + d * 1.5 - m.x
+            let ly = aim_y - m.y
+            let n = std.f64.max(std.f64.hypot(lx, ly), 0.1)
+            worth += (hx * lx + hy * ly) / n * 2.2
+        }
+        for step in 1..4 {
+            let t = step.to_f64() * 0.28
+            let px = m.x + hx * speed * t
+            let py = m.y + hy * speed * t
+            if py < 1.2 || py > WIDTH - 1.2 { worth -= 1.4 }
+            for s in 0..11 {
+                let f = g.men[foes + s]
+                if f.down > 0.0 { continue }
+                let near = gap(px, py, f.x + f.vx * t * 0.7, f.y + f.vy * t * 0.7)
+                if near < 5.0 {
+                    let w: f64 = if f.lock != NONE { 0.35 } else { 1.0 }
+                    worth -= w * 1.5 / (near * near + 0.7)
+                }
+            }
+        }
+        if worth > best {
+            best = worth
+            out = Want { x: hx * speed, y: hy * speed }
+        }
+    }
+    out
+}
+
+priv fn Game.quarterback(g: Game, i: u64) -> Want {
+    let m = g.men[i]
+    let play = PLAYS[g.off_call % 14]
+    if play.style == .Handoff || play.style == .Draw || play.style == .Kneel {
+        return head_for(m, m.ax, m.ay, 5.0)
+    }
+    if g.t < 1.0 { return head_for(m, m.ax, m.ay, m.top * 0.8) }
+    // Slide away from whoever got free.
+    let foes = other(g.poss) * 11
+    let wx: f64 = 0.0
+    let wy: f64 = 0.0
+    for s in 0..7 {
+        let f = g.men[foes + s]
+        if f.lock != NONE || f.down > 0.0 { continue }
+        let near = apart(m, f)
+        if near < 5.0 {
+            wx += (m.x - f.x) / (near * near + 0.3)
+            wy += (m.y - f.y) / (near * near + 0.3)
+        }
+    }
+    let push = std.f64.hypot(wx, wy)
+    if push < 0.05 { return head_for(m, m.ax, m.ay, 2.0) }
+    let speed = std.f64.min(m.top * 0.75, push * 14.0)
+    Want { x: wx / push * speed, y: wy / push * speed }
+}
+
+priv fn Game.run_route(g: Game, i: u64) -> Want {
+    let m = g.men[i]
+    let speed = m.top * 0.94
+    if m.leg == 0 { return head_for(m, m.ax + (m.ax - m.x) * 0.2, m.ay, speed) }
+    if m.leg == 1 { return head_for(m, m.bx, m.by, speed) }
+    if m.settle { return REST }
+    // Past the last leg: keep going, but stay in bounds.
+    let dx = m.bx - m.ax
+    let dy = m.by - m.ay
+    let n = std.f64.max(std.f64.hypot(dx, dy), 0.1)
+    head_for(m, clamp(m.x + dx / n * 6.0, 1.2, 118.8), clamp(m.y + dy / n * 6.0, 1.8, WIDTH - 1.8), speed * 0.8)
+}
+
+priv fn Game.block(g: Game, i: u64) -> Want {
+    let m = g.men[i]
+    let side = g.ball_side()
+    let d = dir(side)
+    if g.flow == .Kicked && g.kind != .FieldGoal {
+        // Peel back to set up the return.
+        return head_for(m, g.ball.tx + d * 14.0, m.y * 0.65 + g.ball.ty * 0.35, m.top * 0.8)
+    }
+    let gx = if g.ball.holder != NONE { g.men[g.ball.holder].x } else { g.ball.x }
+    let gy = if g.ball.holder != NONE { g.men[g.ball.holder].y } else { g.ball.y }
+    if m.who == NONE {
+        if g.flow == .Run { return head_for(m, gx + d * 7.0, m.y * 0.6 + gy * 0.4, m.top * 0.85) }
+        return head_for(m, g.los - d * 2.0, m.y, 2.5)
+    }
+    let f = g.men[m.who]
+    let n = std.f64.max(gap(f.x, f.y, gx, gy), 0.1)
+    let play = PLAYS[g.off_call % 14]
+    let protecting = g.kind == .Scrimmage && g.flow != .Run && (play.style == .Pass || play.style == .PlayAction)
+    let lead: f64 = if protecting { 1.5 } else { 0.6 }
+    let tx = f.x + (gx - f.x) / n * lead + f.vx * 0.15
+    let ty = f.y + (gy - f.y) / n * lead + f.vy * 0.15
+    if protecting && d * (tx - g.los) > 0.5 { return head_for(m, g.los - d * 1.4, ty, m.top * 0.7) }
+    head_for(m, tx, ty, m.top * (if protecting { 0.8 } else { 0.95 }))
+}
+
+priv fn Game.cover_man(g: Game, m: Man) -> Want {
+    let r = g.men[m.who]
+    let d = dir(g.poss)
+    if r.job == .Block && g.t > 0.8 {
+        // His man stayed in to block, so sit in the short middle.
+        return head_for(m, g.los + d * 5.0, r.y, m.top * 0.5)
+    }
+    let cushion: f64 = if r.leg == 0 { 2.6 } else { 0.5 }
+    let lag: f64 = 0.34 - m.skill * 0.35
+    head_for(m, r.x - r.vx * lag + d * cushion, r.y - r.vy * lag, m.top * 0.98)
+}
+
+priv fn Game.cover_zone(g: Game, m: Man) -> Want {
+    let d = dir(g.poss)
+    let atk = g.poss * 11
+    let deep = d * (m.ax - g.los) > 14.0
+    let tx = m.ax
+    let ty = m.ay
+    let near: f64 = 1000.0
+    for s in 1..6 {
+        let r = g.men[atk + s]
+        if r.job != .Route { continue }
+        if deep {
+            if std.f64.abs(r.y - m.ay) < 13.0 && d * (r.x - g.los) > 7.0 {
+                let safe = r.x + d * 3.0 + r.vx * 0.3
+                if d * (safe - tx) > 0.0 { tx = safe }
+                let away = std.f64.abs(r.y - m.ay)
+                if away < near {
+                    near = away
+                    ty = m.ay * 0.45 + r.y * 0.55
+                }
+            }
+        } else {
+            let away = gap(r.x, r.y, m.ax, m.ay)
+            if away < 8.5 && away < near {
+                near = away
+                tx = m.ax * 0.35 + (r.x + r.vx * 0.15) * 0.65
+                ty = m.ay * 0.35 + (r.y + r.vy * 0.15) * 0.65
+            }
+        }
+    }
+    head_for(m, clamp(tx, 1.0, 119.0), ty, m.top * 0.9)
+}
+
+priv fn Game.defend(g: Game, i: u64) -> Want {
+    let m = g.men[i]
+    let slot = slot_of(i)
+    let d = dir(g.poss)
+    if g.flow == .Run {
+        let wait: f64 = if g.kind != .Scrimmage || g.caught || slot < 4 { 0.05 } else if slot < 7 { 0.22 } else { 0.5 }
+        if g.flow_t > wait + (0.7 - m.skill) * 0.4 {
+            let deep_man = g.kind == .Scrimmage && slot >= 9 && !g.caught && d * (g.men[g.ball.holder].x - g.los) < 2.0
+            return g.pursue(m, m.top * (if deep_man { 0.6 } else { 1.0 }))
+        }
+        if slot < 4 { return Want { x: -d * 3.0, y: 0.0 } }
+    }
+    if g.flow == .Air && slot >= 4 {
+        let left = gap(m.x, m.y, g.ball.tx, g.ball.ty)
+        if left < 17.0 && g.flow_t > 0.42 - m.skill * 0.35 {
+            return head_for(m, g.ball.tx, g.ball.ty, m.top)
+        }
+    }
+    match m.job {
+        .Rush => {
+            if g.kind == .FieldGoal { return head_for(m, g.los - d * 7.0, g.spot_y, m.top * 0.9) }
+            let q = g.men[g.poss * 11]
+            // The ends keep outside the quarterback until they're past the line.
+            let wide: f64 = if (slot == 0 || slot == 3) && d * (m.x - g.los) > -3.0 { (m.y - g.spot_y) * 0.5 } else { 0.0 }
+            head_for(m, q.x, q.y + wide, m.top * 0.95)
+        }
+        .Man => g.cover_man(m)
+        .Zone => {
+            let fake = PLAYS[g.off_call % 14].style == .PlayAction
+            if fake && slot < 7 && g.t < 1.15 { return Want { x: -d * 3.5, y: 0.0 } }
+            g.cover_zone(m)
+        }
+        _ => REST
+    }
+}
+
+pub fn Game.think(g: Game, i: u64) -> Want {
+    let m = g.men[i]
+    if m.down > 0.0 { return REST }
+    let side = side_of(i)
+    let steering = i == g.controlled && g.human == side
+    let pushing = std.f64.abs(g.stick_x) + std.f64.abs(g.stick_y) > 0.1
+    if m.diving { return Want { x: m.vx, y: m.vy } }
+    let play = PLAYS[g.off_call % 14]
+    let waiting = g.flow == .Pocket && play.style != .Pass && play.style != .PlayAction && side == g.poss
+    if steering && !waiting && g.flow != .Kicked && (pushing || g.ball.holder == i || side != g.ball_side()) {
+        let quick: f64 = if g.held(SPRINT) && g.stamina > 0.02 { 1.0 } else { 0.84 }
+        let boost: f64 = if m.burst > 0.0 { 1.12 } else { 1.0 }
+        let v = m.top * quick * boost
+        return Want { x: g.stick_y * v, y: g.stick_x * v }
+    }
+    if g.ball.holder == i {
+        if g.flow == .Pocket { return g.quarterback(i) }
+        return g.carry(i)
+    }
+    if g.flow == .Kicked && m.job == .Return {
+        return head_for(m, g.ball.tx, g.ball.ty, m.top)
+    }
+    if g.flow == .Kicked && m.job == .Cover {
+        if slot_of(i) == 0 && g.kind == .Punt { return REST }
+        return head_for(m, g.ball.tx, m.y * 0.7 + g.ball.ty * 0.3, m.top * 0.92)
+    }
+    if g.flow == .Air && i == g.ball.target { return head_for(m, g.ball.tx, g.ball.ty, m.top) }
+    if side != g.ball_side() { return g.defend(i) }
+    match m.job {
+        .Carry => {
+            if g.flow == .Pocket {
+                let q = g.men[g.poss * 11]
+                if play.style == .Draw && g.t < 0.9 { return REST }
+                return head_for(m, q.x, q.y + dir(side) * std.f64.signum(play.lane) * 0.6, m.top * 0.85)
+            }
+            g.block(i)
+        }
+        .Route => if g.flow == .Run { g.block(i) } else { g.run_route(i) }
+        .Quarterback => REST
+        .Idle => REST
+        _ => g.block(i)
+    }
+}
+
+/// Where a receiver will be `t` seconds from now if he keeps running his route.
+pub fn Game.lead(g: Game, i: u64, t: f64) -> Want {
+    let m = g.men[i]
+    let speed = m.top * 0.92
+    let left = speed * t
+    let x = m.x
+    let y = m.y
+    for leg in m.leg..2 {
+        let tx = if leg == 0 { m.ax } else { m.bx }
+        let ty = if leg == 0 { m.ay } else { m.by }
+        let far = gap(x, y, tx, ty)
+        if far >= left {
+            let n = std.f64.max(far, 0.01)
+            return Want { x: x + (tx - x) / n * left, y: y + (ty - y) / n * left }
+        }
+        left -= far
+        x = tx
+        y = ty
+    }
+    if m.settle { return Want { x, y } }
+    let dx = m.bx - m.ax
+    let dy = m.by - m.ay
+    let n = std.f64.max(std.f64.hypot(dx, dy), 0.1)
+    Want { x: clamp(x + dx / n * left * 0.85, 1.0, 119.0), y: clamp(y + dy / n * left * 0.85, 1.5, WIDTH - 1.5) }
+}
+
+pub fn Game.nearest_foe(g: Game, x: f64, y: f64, side: u64) -> (u64, f64) {
+    let best = NONE
+    let near: f64 = 1000.0
+    for s in 0..11 {
+        let i = other(side) * 11 + s
+        let f = g.men[i]
+        if f.down > 0.0 { continue }
+        let r = gap(f.x, f.y, x, y)
+        if r < near {
+            near = r
+            best = i
+        }
+    }
+    (best, near)
+}

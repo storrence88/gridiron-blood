@@ -1,0 +1,107 @@
+namespace gridiron
+
+// The numbers the page sees for each enum. `web/game.js` lists the same order.
+
+pub fn Phase.code(e: Phase) -> f64 {
+    match e {
+        .PlayCall => 0.0
+        .PreSnap => 1.0
+        .Live => 2.0
+        .Dead => 3.0
+        .Final => 4.0
+    }
+}
+
+pub fn Kind.code(e: Kind) -> f64 {
+    match e {
+        .Scrimmage => 0.0
+        .Kickoff => 1.0
+        .Punt => 2.0
+        .FieldGoal => 3.0
+    }
+}
+
+pub fn Flow.code(e: Flow) -> f64 {
+    match e {
+        .Pocket => 0.0
+        .Run => 1.0
+        .Air => 2.0
+        .Kicked => 3.0
+    }
+}
+
+pub fn Job.code(e: Job) -> f64 {
+    match e {
+        .Idle => 0.0
+        .Quarterback => 1.0
+        .Carry => 2.0
+        .Block => 3.0
+        .Route => 4.0
+        .Rush => 5.0
+        .Man => 6.0
+        .Zone => 7.0
+        .Return => 8.0
+        .Cover => 9.0
+    }
+}
+
+pub fn Outcome.code(e: Outcome) -> f64 {
+    match e {
+        .Nothing => 0.0
+        .Tackle => 1.0
+        .OutOfBounds => 2.0
+        .Incomplete => 3.0
+        .Touchdown => 4.0
+        .Safety => 5.0
+        .Sack => 6.0
+        .Interception => 7.0
+        .Fumble => 8.0
+        .FieldGoalGood => 9.0
+        .FieldGoalMissed => 10.0
+        .Touchback => 11.0
+        .FairCatch => 12.0
+        .TryGood => 13.0
+        .TryFailed => 14.0
+        .Downs => 15.0
+        .Kneel => 16.0
+        .DeadBallFoul => 17.0
+        .KickOutOfBounds => 18.0
+    }
+}
+
+pub fn Foul.code(e: Foul) -> f64 {
+    match e {
+        .Clean => 0.0
+        .FalseStart => 1.0
+        .DelayOfGame => 2.0
+        .Offside => 3.0
+        .Holding => 4.0
+        .Interference => 5.0
+    }
+}
+
+pub fn Next.code(e: Next) -> f64 {
+    match e {
+        .Scrimmage => 0.0
+        .Try => 1.0
+        .Kickoff => 2.0
+        .FreeKick => 3.0
+    }
+}
+
+pub fn Cue.code(e: Cue) -> f64 {
+    match e {
+        .Silence => 0.0
+        .Snap => 1.0
+        .Throw => 2.0
+        .Catch => 3.0
+        .Hit => 4.0
+        .Whistle => 5.0
+        .Kick => 6.0
+        .Score => 7.0
+        .Flag => 8.0
+        .BigPlay => 9.0
+        .Handoff => 10.0
+        .Juke => 11.0
+    }
+}

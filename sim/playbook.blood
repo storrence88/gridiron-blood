@@ -1,0 +1,201 @@
+namespace gridiron
+
+@derive(Copy, Eq)
+pub enum Route {
+    Stay
+    Slant
+    Curl
+    Out
+    Post
+    Corner
+    Go
+    Flat
+    Drag
+    Dig
+    Screen
+}
+
+@derive(Copy, Eq)
+pub enum Form {
+    Single
+    Shotgun
+    Heavy
+    Trips
+}
+
+@derive(Copy, Eq)
+pub enum Style {
+    Handoff
+    Draw
+    Sneak
+    Pass
+    PlayAction
+    Kneel
+}
+
+/// Routes are for the halfback, left end, right end, slot man and tight end.
+@derive(Copy)
+pub struct Play {
+    pub form: Form
+    pub style: Style
+    /// Where a run aims, in yards right of the ball.
+    pub lane: f64
+    pub routes: [Route; 5]
+}
+
+pub const PLAYS: [Play; 14] = [
+    Play { form: .Single, style: .Handoff, lane: 0.9, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Single, style: .Handoff, lane: 7.5, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Heavy, style: .Handoff, lane: -8.5, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Heavy, style: .Handoff, lane: 3.2, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Shotgun, style: .Draw, lane: -1.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Single, style: .Sneak, lane: 0.6, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Flat, .Slant, .Slant, .Slant, .Drag] },
+    Play { form: .Single, style: .Pass, lane: 0.0, routes: [.Flat, .Curl, .Curl, .Out, .Drag] },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Flat, .Go, .Go, .Post, .Curl] },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Stay, .Post, .Dig, .Drag, .Corner] },
+    Play { form: .Heavy, style: .PlayAction, lane: 3.2, routes: [.Stay, .Post, .Go, .Flat, .Drag] },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Screen, .Go, .Go, .Out, .Stay] },
+    Play { form: .Trips, style: .Pass, lane: 0.0, routes: [.Stay, .Dig, .Go, .Corner, .Flat] },
+    Play { form: .Heavy, style: .Kneel, lane: 0.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+]
+
+pub const CALL_KNEEL: u64 = 13
+pub const CALL_PUNT: u64 = 14
+pub const CALL_KICK: u64 = 15
+
+@derive(Copy, Eq)
+pub enum Shell {
+    CoverTwo
+    CoverThree
+    ManFree
+    ManBlitz
+    ZoneBlitz
+    GoalLine
+    Prevent
+}
+
+pub const SHELLS: [Shell; 7] = [.CoverTwo, .CoverThree, .ManFree, .ManBlitz, .ZoneBlitz, .GoalLine, .Prevent]
+
+// Offense slots: 0 quarterback, 1 halfback, 2 left end, 3 right end, 4 slot man
+// (fullback in Heavy), 5 tight end, 6 to 10 the line from left to right.
+// Defense slots: 0 to 3 the line, 4 to 6 linebackers, 7 and 8 corners, 9 and 10 safeties.
+
+pub const OFF_TOP: [f64; 11] = [7.7, 9.0, 9.3, 9.3, 9.1, 8.3, 6.5, 6.4, 6.4, 6.4, 6.5]
+pub const OFF_POWER: [f64; 11] = [0.25, 0.42, 0.25, 0.25, 0.32, 0.52, 0.66, 0.64, 0.64, 0.64, 0.66]
+pub const OFF_SKILL: [f64; 11] = [0.7, 0.62, 0.72, 0.74, 0.7, 0.66, 0.3, 0.3, 0.3, 0.3, 0.3]
+pub const DEF_TOP: [f64; 11] = [7.6, 7.0, 7.0, 7.6, 8.3, 8.2, 8.3, 9.2, 9.2, 9.0, 8.9]
+pub const DEF_POWER: [f64; 11] = [0.62, 0.66, 0.66, 0.62, 0.5, 0.54, 0.5, 0.28, 0.28, 0.32, 0.38]
+pub const DEF_SKILL: [f64; 11] = [0.6, 0.6, 0.6, 0.6, 0.68, 0.72, 0.68, 0.66, 0.66, 0.68, 0.7]
+
+@derive(Copy)
+pub struct Club {
+    pub speed: f64
+    pub power: f64
+    pub skill: f64
+    pub leg: f64
+}
+
+/// Small differences between the eight clubs, added to every player.
+pub const CLUBS: [Club; 8] = [
+    Club { speed: 0.10, power: 0.00, skill: 0.03, leg: 0.02 },
+    Club { speed: -0.05, power: 0.05, skill: 0.00, leg: 0.00 },
+    Club { speed: 0.15, power: -0.03, skill: 0.01, leg: -0.02 },
+    Club { speed: 0.00, power: 0.03, skill: 0.02, leg: 0.03 },
+    Club { speed: 0.05, power: 0.01, skill: 0.02, leg: -0.01 },
+    Club { speed: -0.10, power: 0.04, skill: 0.04, leg: 0.01 },
+    Club { speed: 0.12, power: 0.01, skill: -0.01, leg: 0.02 },
+    Club { speed: 0.02, power: 0.02, skill: 0.02, leg: 0.00 },
+]
+
+@derive(Copy)
+pub struct Spot {
+    /// Yards behind the line, and yards to the right of the ball.
+    pub back: f64
+    pub right: f64
+}
+
+pub fn offense_spot(form: Form, slot: u64) -> Spot {
+    match slot {
+        0 => match form {
+            .Single | .Heavy => Spot { back: 1.5, right: 0.0 }
+            .Shotgun | .Trips => Spot { back: 5.2, right: 0.0 }
+        }
+        1 => match form {
+            .Single => Spot { back: 6.6, right: 0.0 }
+            .Heavy => Spot { back: 7.4, right: 0.0 }
+            .Shotgun => Spot { back: 5.4, right: 2.0 }
+            .Trips => Spot { back: 5.4, right: -2.0 }
+        }
+        2 => Spot { back: 0.8, right: -18.0 }
+        3 => Spot { back: 0.8, right: 18.0 }
+        4 => match form {
+            .Single | .Shotgun => Spot { back: 1.6, right: -10.0 }
+            .Heavy => Spot { back: 4.4, right: 0.0 }
+            .Trips => Spot { back: 1.6, right: 12.5 }
+        }
+        5 => match form {
+            .Trips => Spot { back: 1.4, right: 7.0 }
+            _ => Spot { back: 0.8, right: 4.9 }
+        }
+        6 => Spot { back: 0.9, right: -3.3 }
+        7 => Spot { back: 0.7, right: -1.65 }
+        8 => Spot { back: 0.5, right: 0.0 }
+        9 => Spot { back: 0.7, right: 1.65 }
+        _ => Spot { back: 0.9, right: 3.3 }
+    }
+}
+
+pub fn defense_spot(shell: Shell, slot: u64) -> Spot {
+    let tight = shell == .GoalLine
+    let soft = shell == .Prevent
+    match slot {
+        0 => Spot { back: -1.0, right: -4.6 }
+        1 => Spot { back: -1.0, right: -1.2 }
+        2 => Spot { back: -1.0, right: 1.2 }
+        3 => Spot { back: -1.0, right: 4.9 }
+        4 => Spot { back: if tight { -2.2 } else if soft { -8.0 } else { -4.6 }, right: -5.4 }
+        5 => Spot { back: if tight { -2.6 } else if soft { -9.0 } else { -4.8 }, right: 0.0 }
+        6 => Spot { back: if tight { -2.2 } else if soft { -8.0 } else { -4.6 }, right: 5.4 }
+        7 => Spot { back: if tight { -3.0 } else if soft { -11.0 } else { -6.0 }, right: -17.5 }
+        8 => Spot { back: if tight { -3.0 } else if soft { -11.0 } else { -6.0 }, right: 17.5 }
+        9 => match shell {
+            .CoverTwo => Spot { back: -13.0, right: -10.0 }
+            .GoalLine => Spot { back: -5.0, right: -3.0 }
+            .Prevent => Spot { back: -21.0, right: -9.0 }
+            _ => Spot { back: -13.5, right: 0.0 }
+        }
+        _ => match shell {
+            .CoverTwo => Spot { back: -13.0, right: 10.0 }
+            .GoalLine => Spot { back: -4.0, right: 6.5 }
+            .Prevent => Spot { back: -21.0, right: 9.0 }
+            _ => Spot { back: -7.0, right: -9.0 }
+        }
+    }
+}
+
+/// The two legs of a route, as yards past the line and yards toward the middle.
+@derive(Copy)
+pub struct Legs {
+    pub up1: f64
+    pub in1: f64
+    pub up2: f64
+    pub in2: f64
+    pub settle: bool
+}
+
+pub fn legs(r: Route) -> Legs {
+    match r {
+        .Stay => Legs { up1: 0.0, in1: 0.0, up2: 0.0, in2: 0.0, settle: true }
+        .Slant => Legs { up1: 2.5, in1: 0.0, up2: 11.0, in2: 13.0, settle: false }
+        .Curl => Legs { up1: 10.5, in1: 0.0, up2: 8.5, in2: 1.2, settle: true }
+        .Out => Legs { up1: 8.0, in1: 0.0, up2: 9.0, in2: -11.0, settle: false }
+        .Post => Legs { up1: 12.0, in1: 0.0, up2: 40.0, in2: 13.0, settle: false }
+        .Corner => Legs { up1: 10.0, in1: 1.0, up2: 27.0, in2: -12.0, settle: false }
+        .Go => Legs { up1: 14.0, in1: -0.8, up2: 55.0, in2: -0.8, settle: false }
+        .Flat => Legs { up1: -1.0, in1: -4.0, up2: 2.5, in2: -14.0, settle: false }
+        .Drag => Legs { up1: 3.0, in1: 1.0, up2: 5.5, in2: 26.0, settle: false }
+        .Dig => Legs { up1: 11.5, in1: 0.0, up2: 12.0, in2: 22.0, settle: false }
+        .Screen => Legs { up1: -4.0, in1: 1.0, up2: -3.5, in2: -7.0, settle: true }
+    }
+}

@@ -1,0 +1,300 @@
+namespace gridiron
+
+// Where everyone stands before a play, and what each of them does after it starts.
+
+pub fn Game.place(g: Game, back: f64, right: f64) -> (f64, f64) {
+    let d = dir(g.poss)
+    (clamp(g.los - d * back, 0.8, 119.2), clamp(g.spot_y + d * right, 1.6, WIDTH - 1.6))
+}
+
+priv fn Game.send(mut g: Game, i: u64, back: f64, right: f64) {
+    let p = g.place(back, right)
+    g.men[i].ax = p.0
+    g.men[i].ay = p.1
+}
+
+priv fn man_shell(s: Shell) -> bool { s == .ManFree || s == .ManBlitz }
+
+/// Fills in every man's speed and strength for the unit he plays on.
+priv fn Game.suit_up(mut g: Game) {
+    for i in 0..22 {
+        let side = side_of(i)
+        let slot = slot_of(i)
+        let c = CLUBS[g.club[side]]
+        let attack = side == g.poss
+        // The computer's side gets a small edge or handicap from the difficulty.
+        let lift: f64 = if g.human == NONE || g.human == side { 0.0 } else { g.level.to_f64() * 0.05 - 0.05 }
+        let top = if attack { OFF_TOP[slot] } else { DEF_TOP[slot] }
+        let power = if attack { OFF_POWER[slot] } else { DEF_POWER[slot] }
+        let skill = if attack { OFF_SKILL[slot] } else { DEF_SKILL[slot] }
+        let m = g.men[i]
+        m.top = top + c.speed + lift * 4.0
+        m.power = power + c.power + lift
+        m.skill = skill + c.skill + lift
+        m.vx = 0.0
+        m.vy = 0.0
+        m.who = NONE
+        m.lock = NONE
+        m.free = 0.0
+        m.cool = 0.0
+        m.down = 0.0
+        m.burst = 0.0
+        m.diving = false
+        m.leg = 0
+        m.job = .Idle
+        g.men[i] = m
+    }
+}
+
+priv fn Game.spots_scrimmage(mut g: Game) {
+    let atk = g.poss * 11
+    let def = other(g.poss) * 11
+    let form = PLAYS[g.off_call % 14].form
+    let shell = SHELLS[g.def_call % 7]
+    for s in 0..11 {
+        let o = offense_spot(form, s)
+        g.send(atk + s, o.back, o.right)
+        let e = defense_spot(shell, s)
+        g.send(def + s, e.back, e.right)
+    }
+    if man_shell(shell) && form != .Heavy {
+        g.men[def + 10].ay = g.men[atk + 4].ay
+    }
+}
+
+priv fn Game.spots_kickoff(mut g: Game) {
+    let atk = g.poss * 11
+    let def = other(g.poss) * 11
+    for s in 0..11 {
+        let k = s.to_f64()
+        if s == 0 {
+            g.send(atk, 7.0, 0.0)
+        } else {
+            g.send(atk + s, 1.0, (k - 5.5) * 5.0)
+        }
+        if s < 5 {
+            g.send(def + s, -12.0, (k - 2.0) * 9.5)
+        } else if s < 10 {
+            g.send(def + s, -30.0, (k - 7.0) * 9.0)
+        } else {
+            g.send(def + s, -66.0, 0.0)
+        }
+    }
+}
+
+priv fn Game.spots_punt(mut g: Game) {
+    let atk = g.poss * 11
+    let def = other(g.poss) * 11
+    g.spots_scrimmage()
+    for s in 0..11 {
+        let o = offense_spot(.Single, s)
+        g.send(atk + s, o.back, o.right)
+    }
+    g.send(atk, 14.0, 0.0)
+    g.send(atk + 1, 6.0, 2.0)
+    g.send(atk + 4, 1.2, -5.2)
+    g.send(def + 4, -1.2, -6.4)
+    g.send(def + 5, -4.0, 0.0)
+    g.send(def + 6, -1.2, 6.8)
+    g.send(def + 7, -2.0, -18.0)
+    g.send(def + 8, -2.0, 18.0)
+    g.send(def + 9, -20.0, 0.0)
+    let deep = std.f64.min(44.0, 100.0 - yards_out(g.poss, g.los) - 4.0)
+    g.send(def + 10, -deep, 0.0)
+}
+
+priv fn Game.spots_field_goal(mut g: Game) {
+    let atk = g.poss * 11
+    let def = other(g.poss) * 11
+    for s in 0..11 {
+        let o = offense_spot(.Single, s)
+        g.send(atk + s, o.back, o.right)
+        let k = s.to_f64()
+        g.send(def + s, if s < 9 { -1.0 } else { -7.0 }, if s < 9 { (k - 4.0) * 1.5 } else { (k - 9.5) * 12.0 })
+    }
+    g.send(atk, 9.2, -2.0)
+    g.send(atk + 1, 7.0, 0.4)
+    g.send(atk + 2, 1.0, -6.5)
+    g.send(atk + 3, 1.0, 6.5)
+    g.send(atk + 4, 0.9, -4.9)
+}
+
+/// Decides the kind of play from the call and sets everyone's lineup spot.
+pub fn Game.line_up(mut g: Game) {
+    if g.kind != .Kickoff {
+        g.kind = match g.off_call {
+            CALL_PUNT => .Punt
+            CALL_KICK => .FieldGoal
+            _ => .Scrimmage
+        }
+        if g.trying {
+            g.los = goal(g.poss) - dir(g.poss) * (if g.kind == .FieldGoal { 15.0 } else { 2.0 })
+            g.first = goal(g.poss)
+            g.spot_y = MID
+        }
+    }
+    g.suit_up()
+    match g.kind {
+        .Scrimmage => g.spots_scrimmage()
+        .Kickoff => g.spots_kickoff()
+        .Punt => g.spots_punt()
+        .FieldGoal => g.spots_field_goal()
+    }
+    g.ball.holder = NONE
+    g.ball.target = NONE
+    g.ball.x = g.los
+    g.ball.y = g.spot_y
+    g.ball.z = 0.15
+    g.ball.vx = 0.0
+    g.ball.vy = 0.0
+    g.ball.vz = 0.0
+    g.meter_stage = 0
+    g.meter = 0.0
+    g.kick_power = 0.0
+    g.kick_drift = 0.0
+    g.aim = 0.0
+    g.stamina = 1.0
+}
+
+/// Puts everyone on his spot at once, for the start of a huddle.
+pub fn Game.gather(mut g: Game) {
+    for i in 0..22 {
+        g.men[i].x = g.men[i].ax
+        g.men[i].y = g.men[i].ay
+        g.men[i].vx = 0.0
+        g.men[i].vy = 0.0
+        g.men[i].face = if side_of(i) == g.poss { dir(g.poss) } else { -dir(g.poss) }
+    }
+}
+
+priv fn Game.zone(mut g: Game, i: u64, deep: f64, right: f64) {
+    g.men[i].job = .Zone
+    g.send(i, -deep, right)
+}
+
+priv fn Game.shadow(mut g: Game, i: u64, slot: u64) {
+    g.men[i].job = .Man
+    g.men[i].who = g.poss * 11 + slot
+}
+
+priv fn Game.assign_shell(mut g: Game) {
+    let b = other(g.poss) * 11
+    for s in 0..4 { g.men[b + s].job = .Rush }
+    match SHELLS[g.def_call % 7] {
+        .CoverTwo => {
+            g.zone(b + 4, 8.0, -9.0)
+            g.zone(b + 5, 9.0, 0.0)
+            g.zone(b + 6, 8.0, 9.0)
+            g.zone(b + 7, 5.5, -18.0)
+            g.zone(b + 8, 5.5, 18.0)
+            g.zone(b + 9, 18.0, -12.0)
+            g.zone(b + 10, 18.0, 12.0)
+        }
+        .CoverThree => {
+            g.zone(b + 4, 8.0, -4.5)
+            g.zone(b + 5, 8.0, 4.5)
+            g.zone(b + 6, 6.5, 13.0)
+            g.zone(b + 7, 17.0, -17.0)
+            g.zone(b + 8, 17.0, 17.0)
+            g.zone(b + 9, 18.0, 0.0)
+            g.zone(b + 10, 6.5, -13.0)
+        }
+        .ManFree => {
+            g.zone(b + 4, 7.0, -2.0)
+            g.shadow(b + 5, 1)
+            g.shadow(b + 6, 5)
+            g.shadow(b + 7, 2)
+            g.shadow(b + 8, 3)
+            g.zone(b + 9, 18.0, 0.0)
+            g.shadow(b + 10, 4)
+        }
+        .ManBlitz => {
+            g.men[b + 4].job = .Rush
+            g.shadow(b + 5, 1)
+            g.shadow(b + 6, 5)
+            g.shadow(b + 7, 2)
+            g.shadow(b + 8, 3)
+            g.zone(b + 9, 16.0, 0.0)
+            g.shadow(b + 10, 4)
+        }
+        .ZoneBlitz => {
+            g.men[b + 6].job = .Rush
+            g.zone(b + 4, 7.0, -6.0)
+            g.zone(b + 5, 7.0, 6.0)
+            g.zone(b + 7, 16.0, -17.0)
+            g.zone(b + 8, 16.0, 17.0)
+            g.zone(b + 9, 17.0, 0.0)
+            g.zone(b + 10, 6.0, -14.0)
+        }
+        .GoalLine => {
+            g.men[b + 4].job = .Rush
+            g.shadow(b + 5, 1)
+            g.shadow(b + 6, 5)
+            g.shadow(b + 7, 2)
+            g.shadow(b + 8, 3)
+            g.shadow(b + 9, 4)
+            g.zone(b + 10, 3.0, 5.0)
+        }
+        .Prevent => {
+            g.zone(b + 4, 13.0, -13.0)
+            g.zone(b + 5, 14.0, 0.0)
+            g.zone(b + 6, 13.0, 13.0)
+            g.zone(b + 7, 22.0, -18.0)
+            g.zone(b + 8, 22.0, 18.0)
+            g.zone(b + 9, 29.0, -9.0)
+            g.zone(b + 10, 29.0, 9.0)
+        }
+    }
+}
+
+priv fn Game.assign_route(mut g: Game, i: u64, r: Route) {
+    let d = dir(g.poss)
+    let l = legs(r)
+    let m = g.men[i]
+    let inward: f64 = if m.y > g.spot_y + 0.1 { -1.0 } else if m.y < g.spot_y - 0.1 { 1.0 } else { -d }
+    m.ax = clamp(g.los + d * l.up1, 1.5, 118.5)
+    m.ay = clamp(m.y + inward * l.in1, 1.8, WIDTH - 1.8)
+    m.bx = clamp(g.los + d * l.up2, 1.5, 118.5)
+    m.by = clamp(m.y + inward * l.in2, 1.8, WIDTH - 1.8)
+    m.settle = l.settle
+    m.leg = 0
+    m.job = .Route
+    g.men[i] = m
+}
+
+/// Hands out jobs as the ball is snapped.
+pub fn Game.assign(mut g: Game) {
+    let atk = g.poss * 11
+    let def = other(g.poss) * 11
+    match g.kind {
+        .Scrimmage => {
+            let play = PLAYS[g.off_call % 14]
+            let passing = play.style == .Pass || play.style == .PlayAction
+            for s in 1..11 { g.men[atk + s].job = .Block }
+            g.men[atk].job = .Quarterback
+            g.send(atk, if passing { 7.4 } else if play.form == .Shotgun { 5.0 } else { 4.6 }, 0.0)
+            if passing {
+                for s in 0..5 {
+                    if play.routes[s] != .Stay { g.assign_route(atk + 1 + s, play.routes[s]) }
+                }
+            } else if play.style != .Kneel && play.style != .Sneak {
+                g.men[atk + 1].job = .Carry
+            }
+            g.assign_shell()
+        }
+        .FieldGoal => {
+            for s in 0..11 {
+                g.men[atk + s].job = if s < 2 { .Idle } else { .Block }
+                g.men[def + s].job = if s < 9 { .Rush } else { .Idle }
+            }
+        }
+        _ => {
+            for s in 0..11 {
+                g.men[atk + s].job = .Cover
+                g.men[def + s].job = .Block
+            }
+            g.men[def + 10].job = .Return
+            g.ball.target = def + 10
+        }
+    }
+}
