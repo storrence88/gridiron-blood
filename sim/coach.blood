@@ -67,7 +67,7 @@ pub fn Game.call_defense(mut g: Game) -> u64 {
 
 /// The computer quarterback looks over his receivers and throws, runs or bails out.
 pub fn Game.read_field(mut g: Game) {
-    if g.t < 0.75 { return }
+    if g.t < 1.2 { return }
     let q = g.men[g.poss * 11]
     let d = dir(g.poss)
     let foes = other(g.poss) * 11
@@ -101,15 +101,20 @@ pub fn Game.read_field(mut g: Game) {
             }
         }
         let depth = d * (p.x - g.los)
-        let worth = std.f64.min(open, 5.0) + clamp(depth, -4.0, 25.0) * 0.07
+        let far = gap(q.x, q.y, p.x, p.y)
+        let worth = std.f64.min(open, 5.0) + clamp(depth, -4.0, 14.0) * 0.08 - std.f64.max(far - 17.0, 0.0) * 0.13
         let enough: f64 = if g.down >= 3 && depth < g.to_go() - 0.5 { -0.9 } else { 0.0 }
         if worth + enough > top {
             top = worth + enough
             best = i
         }
     }
-    let nerve = 4.1 - (g.t - 0.75) * 0.75
-    if heat < 2.4 { nerve -= 1.3 }
+    let nerve = 6.0 - (g.t - 1.2) * 1.1
+    // Under pressure he'll take less, but it takes him a moment to get it out.
+    if heat < 2.2 {
+        if !g.chance(TICK * 4.0) { return }
+        nerve -= 1.8
+    }
     if best != NONE && top > std.f64.max(nerve, 1.5) {
         g.throw_to(best, d * (g.men[best].x - q.x) > 26.0)
         return

@@ -192,7 +192,6 @@ pub struct Tally {
 }
 
 @repr(C)
-@derive(Copy)
 pub struct Game {
     pub rng: u64
     pub phase: Phase

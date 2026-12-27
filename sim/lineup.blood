@@ -57,6 +57,11 @@ priv fn Game.spots_scrimmage(mut g: Game) {
         let e = defense_spot(shell, s)
         g.send(def + s, e.back, e.right)
     }
+    if form == .Heavy && shell != .Prevent {
+        // Two backs mean a run is likely, so the linebackers and a safety creep up.
+        for s in 4..7 { g.men[def + s].ax -= dir(g.poss) * 0.7 }
+        if shell != .CoverTwo { g.send(def + 10, -4.8, -7.5) }
+    }
     if man_shell(shell) && form != .Heavy {
         g.men[def + 10].ay = g.men[atk + 4].ay
     }

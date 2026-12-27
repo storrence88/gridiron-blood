@@ -45,8 +45,8 @@ pub struct Play {
 
 pub const PLAYS: [Play; 14] = [
     Play { form: .Single, style: .Handoff, lane: 0.9, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Single, style: .Handoff, lane: 7.5, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Heavy, style: .Handoff, lane: -8.5, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Single, style: .Handoff, lane: 6.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+    Play { form: .Heavy, style: .Handoff, lane: -6.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
     Play { form: .Heavy, style: .Handoff, lane: 3.2, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
     Play { form: .Shotgun, style: .Draw, lane: -1.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
     Play { form: .Single, style: .Sneak, lane: 0.6, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
@@ -187,7 +187,7 @@ pub struct Legs {
 pub fn legs(r: Route) -> Legs {
     match r {
         .Stay => Legs { up1: 0.0, in1: 0.0, up2: 0.0, in2: 0.0, settle: true }
-        .Slant => Legs { up1: 2.5, in1: 0.0, up2: 11.0, in2: 13.0, settle: false }
+        .Slant => Legs { up1: 3.0, in1: 0.0, up2: 9.0, in2: 15.0, settle: false }
         .Curl => Legs { up1: 10.5, in1: 0.0, up2: 8.5, in2: 1.2, settle: true }
         .Out => Legs { up1: 8.0, in1: 0.0, up2: 9.0, in2: -11.0, settle: false }
         .Post => Legs { up1: 12.0, in1: 0.0, up2: 40.0, in2: 13.0, settle: false }

@@ -1,0 +1,194 @@
+namespace gridiron
+
+fn started(seed: u64) -> Game { new_game(seed, NONE, 1, 5.0, 0, 1) }
+
+/// A first and ten at a side's own 40, with the calls already in.
+fn at_forty(seed: u64, off: u64, def: u64) -> Game {
+    let g = started(seed)
+    g.poss = 0
+    g.next = .Scrimmage
+    g.los = 50.0
+    g.first = 60.0
+    g.down = 1
+    g.huddle()
+    g.call(0, off)
+    g.call(1, def)
+    g
+}
+
+fn run_until(mut g: Game, p: Phase, most: u64) -> bool {
+    for _ in 0..most {
+        if g.phase == p { return true }
+        g.tick(0, 0.0, 0.0)
+    }
+    false
+}
+
+test "every play finishes against every defense" {
+    for off in 0..16 {
+        for def in 0..7 {
+            let g = at_forty(off * 7 + def + 1, off, def)
+            assert run_until(mut g, .Dead, 2400)
+        }
+    }
+}
+
+test "a whole game reaches a final score with a clock at zero" {
+    let g = new_game(7, NONE, 1, 1.0, 2, 3)
+    assert run_until(mut g, .Final, 400000)
+    assert g.quarter == 4 || g.quarter == 5
+    assert g.score[0] >= 0 && g.score[1] >= 0
+}
+
+test "the same seed plays the same game" {
+    let a = started(42)
+    let b = started(42)
+    for _ in 0..20000 {
+        a.tick(0, 0.0, 0.0)
+        b.tick(0, 0.0, 0.0)
+    }
+    assert a.rng == b.rng
+    assert a.ball.x == b.ball.x
+    assert a.score[0] == b.score[0]
+}
+
+test "a gain past the marker is a first down" {
+    let g = at_forty(3, 0, 0)
+    g.phase = .Live
+    g.whistle(.Tackle, 61.0, MID, 0)
+    assert g.was_first
+    assert run_until(mut g, .PlayCall, 400)
+    assert g.down == 1 && g.los == 61.0 && g.first == 71.0
+}
+
+test "a short gain moves to the next down" {
+    let g = at_forty(3, 0, 0)
+    g.phase = .Live
+    g.whistle(.Tackle, 54.0, MID, 0)
+    assert !g.was_first
+    assert run_until(mut g, .PlayCall, 400)
+    assert g.down == 2 && g.los == 54.0 && g.first == 60.0
+}
+
+test "failing on fourth down gives the ball away on the spot" {
+    let g = at_forty(3, 0, 0)
+    g.phase = .Live
+    g.down = 4
+    g.whistle(.Tackle, 54.0, MID, 0)
+    assert g.outcome == .Downs
+    assert run_until(mut g, .PlayCall, 400)
+    assert g.poss == 1 && g.down == 1 && g.los == 54.0 && g.first == 44.0
+}
+
+test "a touchdown is six and earns a try" {
+    let g = at_forty(3, 0, 0)
+    g.phase = .Live
+    g.whistle(.Touchdown, 110.0, MID, 0)
+    assert g.score[0] == 6
+    assert run_until(mut g, .PlayCall, 400)
+    assert g.trying && g.poss == 0
+}
+
+test "a good kick on the try is one point, then the scoring side kicks off" {
+    let g = at_forty(3, 0, 0)
+    g.trying = true
+    g.kind = .FieldGoal
+    g.phase = .Live
+    g.whistle(.FieldGoalGood, 95.0, MID, 0)
+    assert g.score[0] == 1
+    assert run_until(mut g, .PreSnap, 400)
+    assert g.kind == .Kickoff && g.poss == 0
+}
+
+test "a safety is two points to the defense and a free kick" {
+    let g = at_forty(3, 0, 0)
+    g.phase = .Live
+    g.los = 12.0
+    g.down_at(.Tackle, 9.0, MID, 0)
+    assert g.outcome == .Safety && g.score[1] == 2
+    assert run_until(mut g, .PreSnap, 400)
+    assert g.kind == .Kickoff && g.poss == 0 && g.los == 30.0
+}
+
+test "holding costs ten yards and repeats the down" {
+    let g = at_forty(3, 0, 0)
+    g.phase = .Live
+    g.down = 2
+    g.foul = .Holding
+    g.foul_side = 0
+    g.whistle(.Tackle, 58.0, MID, 0)
+    assert g.foul_accepted
+    assert run_until(mut g, .PlayCall, 400)
+    assert g.down == 2 && g.los == 40.0
+}
+
+test "the offense declines offside after a bigger gain" {
+    let g = at_forty(3, 0, 0)
+    g.phase = .Live
+    g.foul = .Offside
+    g.foul_side = 1
+    g.whistle(.Tackle, 62.0, MID, 0)
+    assert !g.foul_accepted && g.was_first
+}
+
+test "a long, straight field goal is good and a wide one isn't" {
+    for drift in 0..2 {
+        let g = at_forty(5, CALL_KICK, 0)
+        g.los = 85.0
+        g.line_up()
+        g.human = 0
+        g.controlled = 0
+        g.meter_stage = 2
+        g.meter = if drift == 0 { 0.01 } else { 0.95 }
+        g.kick_power = 1.0
+        g.t = 1.0
+        g.buttons = 0
+        g.tick(ACTION, 0.0, 0.0)
+        assert run_until(mut g, .Dead, 600)
+        assert (g.outcome == .FieldGoalGood) == (drift == 0)
+    }
+}
+
+test "holding a direction moves the runner that way" {
+    let g = at_forty(9, 5, 0)
+    g.human = 0
+    g.controlled = 0
+    for _ in 0..50 { g.tick(0, 0.0, 0.0) }
+    g.tick(ACTION, 0.0, 0.0)
+    let y = g.men[0].y
+    for _ in 0..40 { g.tick(0, 1.0, 0.0) }
+    assert g.men[0].y > y + 1.0 || g.phase == .Dead
+}
+
+test "a person's throw goes to the man they picked" {
+    let g = at_forty(11, 7, 0)
+    g.human = 0
+    g.controlled = 0
+    for _ in 0..50 { g.tick(0, 0.0, 0.0) }
+    g.tick(ACTION, 0.0, 0.0)
+    for _ in 0..60 { g.tick(0, 0.0, 0.0) }
+    assert g.phase == .Live
+    g.tick(THROW << 1, 0.0, 0.0)
+    assert g.flow == .Air && g.ball.target == 2 && g.controlled == 2
+}
+
+test "a person's quarterback drops back by himself until they steer" {
+    let g = at_forty(11, 7, 0)
+    g.human = 0
+    g.controlled = 0
+    for _ in 0..50 { g.tick(0, 0.0, 0.0) }
+    g.tick(ACTION, 0.0, 0.0)
+    for _ in 0..60 { g.tick(0, 0.0, 0.0) }
+    assert g.men[0].x < g.los - 4.0
+}
+
+test "running out the first half brings the opening receiver out to kick" {
+    let g = at_forty(3, 0, 0)
+    g.quarter = 2
+    g.clock = 0.0
+    g.opened = 1
+    g.phase = .Live
+    g.whistle(.Tackle, 54.0, MID, 0)
+    assert run_until(mut g, .PreSnap, 400)
+    assert g.quarter == 3 && g.kind == .Kickoff && g.poss == 1
+}

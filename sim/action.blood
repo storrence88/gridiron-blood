@@ -110,7 +110,7 @@ priv fn Game.grapple(mut g: Game) {
         let vy: f64 = 0.0
         if pocket {
             // The rush walks the blocker back toward the ball.
-            let v = clamp(0.95 - edge * 4.0, 0.1, 2.4)
+            let v = clamp(1.15 - edge * 4.0, 0.2, 2.6)
             vx = (gx - f.x) / n * v
             vy = (gy - f.y) / n * v * 0.6
         } else {
@@ -122,7 +122,7 @@ priv fn Game.grapple(mut g: Game) {
         g.men[i].vy = vy
         g.men[j].vx = vx
         g.men[j].vy = vy
-        let rate = (if pocket { 0.30 } else { 0.42 }) * std.f64.exp(-edge * 3.5)
+        let rate = (if pocket { 0.52 } else { 0.42 }) * std.f64.exp(-edge * 3.5)
         // A person's own defender can fight off a block by working at it.
         let work: f64 = if j == g.controlled && g.human == side_of(j) && g.hit(ACTION | TRICK) { 0.2 } else { 0.0 }
         if g.chance(rate * TICK + work) || apart(b, f) > 2.2 {
@@ -302,8 +302,8 @@ pub fn Game.throw_to(mut g: Game, to: u64, lob: bool) {
         }
         let (_, rush) = g.nearest_foe(q.x, q.y, g.poss)
         far = gap(q.x, q.y, tx, ty)
-        let miss = 0.22 + far * 0.021 * (1.55 - q.skill)
-        if rush < 2.0 { miss *= 1.6 }
+        let miss = 0.12 + far * 0.017 * (1.55 - q.skill)
+        if rush < 2.0 { miss *= 1.4 }
         if std.f64.hypot(q.vx, q.vy) > 4.0 { miss *= 1.35 }
         if far > 56.0 {
             tx = q.x + (tx - q.x) / far * 56.0
@@ -358,9 +358,9 @@ priv fn Game.pass_flight(mut g: Game) {
             if m.down > 0.0 || m.cool > 0.0 || m.lock != NONE { continue }
             if gap(m.x, m.y, g.ball.x, g.ball.y) < 0.85 {
                 g.men[i].cool = 1.0
-                if g.chance(0.30) {
+                if g.chance(0.24) {
                     g.star = i
-                    if g.chance(0.16) {
+                    if g.chance(0.12) {
                         g.caught_by(i)
                     } else {
                         g.whistle(.Incomplete, g.los, g.spot_y, g.poss)
@@ -383,8 +383,8 @@ priv fn Game.pass_flight(mut g: Game) {
     let inside = g.ball.y > 0.3 && g.ball.y < WIDTH - 0.3 && g.ball.x > 0.3 && g.ball.x < 119.7
     g.star = to
     if reach < 2.0 && inside {
-        let p = 0.94 + (r.skill - 0.7) * 0.4 - reach * 0.12
-        if tight < 2.2 { p -= (2.2 - tight) * (0.12 + guard * 0.18) }
+        let p = 0.93 + (r.skill - 0.7) * 0.4 - reach * 0.12
+        if tight < 2.2 { p -= (2.2 - tight) * (0.13 + guard * 0.19) }
         if gap(g.ball.x, g.ball.y, g.men[g.poss * 11].x, g.men[g.poss * 11].y) > 26.0 { p -= 0.07 }
         if g.chance(clamp(p, 0.08, 0.97)) {
             g.men[to].x = r.x * 0.5 + g.ball.x * 0.5
@@ -399,7 +399,7 @@ priv fn Game.pass_flight(mut g: Game) {
             g.cue(.Flag)
         }
     }
-    if foe != NONE && inside && tight < 1.5 && g.chance((if reach < 2.0 { 0.10 } else { 0.30 }) + (guard - 0.6) * 0.3) {
+    if foe != NONE && inside && tight < 1.5 && g.chance((if reach < 2.0 { 0.15 } else { 0.30 }) + (guard - 0.6) * 0.25) {
         g.star = foe
         g.caught_by(foe)
         return
@@ -581,7 +581,7 @@ priv fn Game.pocket(mut g: Game) {
             g.whistle(.Kneel, g.los - d * 1.0, g.spot_y, g.poss)
         }
         .Handoff | .Draw => {
-            let ready: f64 = if play.style == .Draw { 1.0 } else { 0.3 }
+            let ready: f64 = if play.style == .Draw { 0.75 } else { 0.3 }
             if g.t > ready && (apart(g.men[q], g.men[q + 1]) < 1.9 || g.t > ready + 0.9) {
                 g.give(q + 1)
                 g.cue(.Handoff)

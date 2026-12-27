@@ -100,6 +100,8 @@ pub fn api_view(g: Game, mut out: [f64]) {
         out[b + 8] = t.carries.to_f64()
         out[b + 9] = t.plays.to_f64()
     }
+    out[78] = g.flow_t
+    out[79] = g.human.to_f64()
     for i in 0..22 {
         let b = VIEW_HEAD + i * VIEW_MAN
         let m = g.men[i]
@@ -113,3 +115,40 @@ pub fn api_view(g: Game, mut out: [f64]) {
         out[b + 7] = m.job.code()
     }
 }
+
+/// Describes a call for the play-call cards, one row of eight for each of the
+/// eleven men: where he starts, his job, the two legs of his route or his zone,
+/// and whom he covers. `scratch` is any spare game; what it held is lost.
+/// Positions are yards past the line and yards right of the ball, as the offense sees it.
+@export("gb_diagram")
+pub fn api_diagram(mut scratch: Game, defense: u32, play: u32, mut out: [f64]) {
+    let g = new_game(1, NONE, 1, 5.0, 0, 0)
+    g.poss = 0
+    g.los = 60.0
+    g.first = 70.0
+    g.spot_y = MID
+    g.kind = .Scrimmage
+    g.off_call = if defense == 1 { 6 } else { play.to_u64() }
+    g.def_call = if defense == 1 { play.to_u64() } else { 0 }
+    g.line_up()
+    g.gather()
+    g.assign()
+    let base: u64 = if defense == 1 { 11 } else { 0 }
+    for s in 0..11 {
+        let m = g.men[base + s]
+        let b = s * 8
+        out[b] = m.x - g.los
+        out[b + 1] = m.y - MID
+        out[b + 2] = m.job.code()
+        out[b + 3] = m.ax - g.los
+        out[b + 4] = m.ay - MID
+        out[b + 5] = m.bx - g.los
+        out[b + 6] = m.by - MID
+        out[b + 7] = m.who.to_f64()
+    }
+    scratch = g
+}
+
+/// Yards right of the ball where a run aims.
+@export("gb_lane")
+pub fn api_lane(play: u32) -> f64 { PLAYS[play.to_u64() % 14].lane }

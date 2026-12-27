@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gridiron Blood</title>
+<meta name="claude:search" content="Gridiron Blood is a playable 3D American football game for one person against the computer. Pick one of eight invented clubs, call plays from a laminated call sheet, then run, throw, tackle and kick with the keyboard or a gamepad through four quarters. A sunlit stadium seen from behind and above the ball. Also known as an 11-on-11 gridiron video game or football simulator.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Big+Shoulders+Display:wght@700;800;900&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="The football field"></canvas>
+
+<header id="bug" hidden>
+  <div class="club" id="bug0"><b></b><i></i><strong>0</strong></div>
+  <div class="club" id="bug1"><b></b><i></i><strong>0</strong></div>
+  <div class="when"><span id="quarter">1st</span><span id="clock">5:00</span></div>
+  <div class="down" id="down"></div>
+  <div class="tick" id="playclock" title="Play clock">30</div>
+</header>
+
+<div id="banner" role="status" aria-live="polite" hidden><strong></strong><span></span></div>
+<div id="hint" hidden></div>
+
+<section id="meter" hidden aria-label="Kick meter">
+  <p id="meterText"></p>
+  <div class="bar"><i id="power"></i></div>
+  <div class="bar aim"><u></u><i id="drift"></i></div>
+</section>
+<div id="stamina" hidden><i></i></div>
+
+<section id="sheet" hidden aria-label="Call sheet">
+  <h2 id="sheetTitle"></h2><p id="sheetNote"></p>
+  <div id="cards"></div>
+</section>
+
+<main id="menu">
+  <div class="title"><h1>Gridiron Blood</h1><p>Eleven on eleven. Four quarters. Your call.</p></div>
+  <form id="setup">
+    <div class="pick"><button type="button" class="turn" data-side="0" data-step="-1" aria-label="Previous club for you">&#8249;</button><div class="crest" id="crest0"></div><button type="button" class="turn" data-side="0" data-step="1" aria-label="Next club for you">&#8250;</button></div>
+    <div class="pick"><button type="button" class="turn" data-side="1" data-step="-1" aria-label="Previous opponent">&#8249;</button><div class="crest" id="crest1"></div><button type="button" class="turn" data-side="1" data-step="1" aria-label="Next opponent">&#8250;</button></div>
+    <fieldset><legend>Difficulty</legend><label><input type="radio" name="level" id="level0" value="0">Rookie</label><label><input type="radio" name="level" id="level1" value="1" checked>Starter</label><label><input type="radio" name="level" id="level2" value="2">All-star</label></fieldset>
+    <fieldset><legend>Minutes a quarter</legend><label><input type="radio" name="minutes" id="min2" value="2">2</label><label><input type="radio" name="minutes" id="min3" value="3" checked>3</label><label><input type="radio" name="minutes" id="min5" value="5">5</label></fieldset>
+    <div class="go"><button type="submit" id="play" disabled>Loading</button><button type="button" id="resume" hidden>Resume game</button><button type="button" id="watch" disabled>Watch the computer play</button></div>
+  </form>
+  <details id="howto"><summary>Controls</summary><div class="keys" id="keys"></div></details>
+</main>
+
+<dialog id="pause">
+  <h2 id="pauseTitle">Paused</h2>
+  <table id="stats"></table>
+  <div class="keys" id="keys2"></div>
+  <div class="go"><button id="back" type="button">Back to the game</button><button id="again" type="button" hidden>Play again</button><button id="mute" type="button">Sound: on</button><button id="quit" type="button">Main menu</button></div>
+</dialog>
+<p id="fail" hidden></p>
+<script type="module" src="game.js"></script>
+</body>
+</html>
