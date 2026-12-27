@@ -1,0 +1,291 @@
+"""Every way the player moves, posed by where his hips, feet and hands go.
+
+A pose is a dict. Angles are degrees; lengths are meters.
+  hip      (left, forward, up) shift of the hips from standing
+  lean     (forward, left, turn left) of the hips
+  waist, chest   the same, added above the hips
+  look     (down, tilt left, turn left) of the head, measured against the world
+  footL, footR   ankle (out, forward, up, toes down, toes out)
+  handL, handR   wrist (out, forward, up), measured on an upright chest
+  elbowL, elbowR which way the elbow points (out, forward, up)
+  wristL, wristR how far the hand bends back
+  groundL, groundR  (out, forward, up, 0 to 1): pins the hand to a spot in the world instead
+"""
+import math
+
+import bpy
+from mathutils import Matrix, Quaternion, Vector  # noqa: E402
+
+FPS = 30
+STAND = {
+    "hip": (0, 0, -0.015), "lean": (2, 0, 0), "waist": (2, 0, 0), "chest": (2, 0, 0), "look": (2, 0, 0),
+    "footL": (0.14, 0, 0.1, 0, 8), "footR": (0.14, 0, 0.1, 0, 8), "handL": (0.33, 0.06, 0.93), "handR": (0.33, 0.06, 0.93),
+    "elbowL": (0.5, -1, 0), "elbowR": (0.5, -1, 0), "wristL": (0,), "wristR": (0,), "groundL": (0.2, 0.4, 0.05, 0), "groundR": (0.2, 0.4, 0.05, 0),
+}
+
+
+def turn(v):
+    a, b, c = (math.radians(x) for x in v)
+    return Matrix.Rotation(c, 3, "Z") @ Matrix.Rotation(b, 3, "Y") @ Matrix.Rotation(a, 3, "X")
+
+
+def frame(along, toward):
+    y = along.normalized()
+    x = y.cross(toward)
+    x = x.normalized() if x.length > 1e-5 else y.orthogonal().normalized()
+    return Matrix((x, y, x.cross(y))).transposed()
+
+
+def reach(a, b, l1, l2, pole):
+    """Where the middle joint goes so two bones span from a toward b."""
+    d = b - a
+    n = min(max(d.length, abs(l1 - l2) + 0.02), (l1 + l2) * 0.998)
+    d = d.normalized()
+    side = pole - d * pole.dot(d)
+    side = side.normalized() if side.length > 1e-4 else d.orthogonal().normalized()
+    k = (l1 * l1 + n * n - l2 * l2) / (2 * n)
+    return a + d * k + side * math.sqrt(max(0, l1 * l1 - k * k)), a + d * n
+
+
+class Body:
+    def __init__(self, rig, bones):
+        self.rig, self.bones = rig, bones
+        self.rest = {b.name: b.matrix_local.copy() for b in rig.data.bones}
+        self.at = {n: (Vector(h), Vector(t)) for n, (h, t, _) in bones.items()}
+
+    def solve(self, p):
+        """Turns a pose into a turn and a place for every bone."""
+        out, at = {}, self.at
+        fwd = Vector((0, -1, 0))
+
+        def put(name, r, head):
+            out[name] = (r, head)
+
+        def tip(name, point):
+            r, head = out[name]
+            return head + r @ (point - at[name][0])
+
+        put("hips", turn(p["lean"]), at["hips"][0] + Vector((p["hip"][0], -p["hip"][1], p["hip"][2])))
+        put("spine", out["hips"][0] @ turn(p["waist"]), tip("hips", at["spine"][0]))
+        put("chest", out["spine"][0] @ turn(p["chest"]), tip("spine", at["chest"][0]))
+        look = turn(p["look"])
+        put("neck", out["chest"][0].to_quaternion().slerp(look.to_quaternion(), 0.5).to_matrix(), tip("chest", at["neck"][0]))
+        put("head", look, tip("neck", at["head"][0]))
+        for s, f in (("L", 1), ("R", -1)):
+            # Legs.
+            hip, knee, ankle = at["thigh." + s][0], at["shin." + s][0], at["foot." + s][0]
+            o, y, z, pitch, yaw = p["foot" + s]
+            start = tip("hips", hip)
+            foot = turn((pitch, 0, yaw * f))
+            pole = out["hips"][0] @ fwd * 0.8 + turn((0, 0, yaw * f * 1.3)) @ fwd * 0.6
+            mid, end = reach(start, Vector((o * f, -y, z)), (knee - hip).length, (ankle - knee).length, pole)
+            for name, a, b, a0, b0 in (("thigh.", start, mid, hip, knee), ("shin.", mid, end, knee, ankle)):
+                put(name + s, frame(b - a, pole) @ frame(b0 - a0, fwd).transposed(), a)
+            put("seat." + s, out["hips"][0].to_quaternion().slerp(out["thigh." + s][0].to_quaternion(), 0.5).to_matrix(), start)
+            put("foot." + s, foot, end)
+            # Arms.
+            sh, el, wr = at["arm." + s][0], at["fore." + s][0], at["hand." + s][0]
+            start, rc = tip("chest", sh), out["chest"][0]
+            o, y, z = p["hand" + s]
+            goal = tip("chest", Vector((o * f, -y, z)))
+            gx, gy, gz, w = p["ground" + s]
+            goal = goal.lerp(Vector((gx * f, -gy, gz)), w)
+            eo, ey, ez = p["elbow" + s]
+            pole = rc @ Vector((eo * f, -ey, ez))
+            mid, end = reach(start, goal, (el - sh).length, (wr - el).length, pole)
+            back = Vector((0, 1, 0))
+            for name, a, b, a0, b0 in (("arm.", start, mid, sh, el), ("fore.", mid, end, el, wr)):
+                put(name + s, frame(b - a, pole) @ frame(b0 - a0, back).transposed(), a)
+            r = out["fore." + s][0]
+            hinge = r @ (wr - el).normalized().cross(back)
+            put("hand." + s, Matrix.Rotation(math.radians(p["wrist" + s][0]), 3, hinge) @ r, end)
+        return out
+
+    def basis(self, solved):
+        """The same thing as Blender stores it: each bone against its parent."""
+        posed = {n: Matrix.Translation(h) @ (r @ self.rest[n].to_3x3()).to_4x4() for n, (r, h) in solved.items()}
+        res = {}
+        for n, (_, _, parent) in self.bones.items():
+            local = self.rest[parent].inverted() @ self.rest[n] if parent else self.rest[n]
+            res[n] = local.inverted() @ (posed[parent].inverted() if parent else Matrix()) @ posed[n]
+        return res
+
+
+def flow(times, values, t, period=None):
+    """A smooth line through keys that never swings past them."""
+    if period:
+        times = [times[-1] - period] + times + [times[0] + period, times[1 % len(times)] + period]
+        values = [values[-1]] + values + [values[0], values[1 % len(values)]]
+    n = len(times)
+    if n == 1 or t <= times[0]:
+        return values[0]
+    if t >= times[-1]:
+        return values[-1]
+    i = next(k for k in range(n - 1) if times[k] <= t <= times[k + 1])
+    gap = lambda k: (values[k + 1] - values[k]) / max(1e-6, times[k + 1] - times[k])  # noqa: E731
+
+    def slope(k):
+        if k == 0 or k == n - 1:
+            return 0.0
+        a, b = gap(k - 1), gap(k)
+        return 0.0 if a * b <= 0 else 2 * a * b / (a + b)
+
+    h = times[i + 1] - times[i]
+    u = (t - times[i]) / h
+    return (2 * u**3 - 3 * u * u + 1) * values[i] + (u**3 - 2 * u * u + u) * h * slope(i) + (-2 * u**3 + 3 * u * u) * values[i + 1] + (u**3 - u * u) * h * slope(i + 1)
+
+
+def keyed(keys, period=None):
+    """A move through whole poses: [(seconds, changes from standing)]."""
+    full = [(t, STAND | p) for t, p in keys]
+    times = [t for t, _ in full]
+    return lambda t: {k: tuple(flow(times, [p[k][i] for _, p in full], t, period) for i in range(len(STAND[k]))) for k in STAND}
+
+
+def stride(period, path, hip, lean, twist, arms, width=0.1, chest=6, bob=0.03, side=0.0):
+    """A walk or run. `path` is one foot's loop: (part of the cycle, forward, up, toes down)."""
+    ts = [k[0] for k in path]
+
+    def pose(t):
+        u = t / period % 1
+        p = dict(STAND)
+        for s, ph in (("L", u), ("R", (u + 0.5) % 1)):
+            y, z, pitch = (flow(ts, [k[i] for k in path], ph, 1.0) for i in (1, 2, 3))
+            p["foot" + s] = (width + side * (1 if s == "L" else -1) * y, y * (1 - abs(side)), z, pitch, 4)
+        c, d = math.cos(2 * math.pi * u), math.cos(4 * math.pi * (u - 0.14))
+        p["hip"] = (0.012 * math.sin(2 * math.pi * u), 0, hip - bob * d)
+        p["lean"] = (lean, 0, -twist * c)
+        p["waist"], p["chest"] = (chest * 0.5, 0, twist * c), (chest * 0.5, 0, twist * 1.5 * c)
+        p["look"] = (lean * 0.35, 0, 0)
+        back, mid, front = arms
+        for s, w in (("L", 0.5 - 0.5 * c), ("R", 0.5 + 0.5 * c)):
+            p["hand" + s] = tuple((1 - w) ** 2 * a + 2 * w * (1 - w) * b + w * w * e for a, b, e in zip(back, mid, front))
+            p["elbow" + s] = (0.4, -1, 0.1)
+        return p
+    return pose
+
+
+def moves():
+    loop = []
+    crouch = {"hip": (0, -0.1, -0.17), "lean": (30, 0, 0), "waist": (8, 0, 0), "chest": (6, 0, 0), "look": (-4, 0, 0), "footL": (0.21, 0.02, 0.1, 0, 14), "footR": (0.21, -0.08, 0.1, 0, 14)}
+    relaxed = {"handL": (0.27, 0.27, 1.02), "handR": (0.27, 0.27, 1.02), "elbowL": (0.8, -1, 0), "elbowR": (0.8, -1, 0)}
+    loop.append(("idle", 3.0, keyed([(0, {}), (1.4, {"hip": (0.015, 0, -0.02), "chest": (4, 0, 2), "handL": (0.34, 0.08, 0.94), "handR": (0.34, 0.07, 0.935), "look": (3, 0, 8)}), (2.2, {"hip": (0.01, 0, -0.018), "look": (2, 0, -6)})], 3.0)))
+    ready = crouch | relaxed
+    loop.append(("ready", 1.6, keyed([(0, ready), (0.8, ready | {"hip": (0.012, -0.1, -0.185), "chest": (8, 0, 0)})], 1.6)))
+    hands = {"hip": (0, -0.05, -0.1), "lean": (14, 0, 0), "footL": (0.2, 0.05, 0.1, 0, 10), "footR": (0.2, -0.1, 0.1, 0, 10), "handL": (0.03, 0.4, 1.2), "handR": (0.03, 0.4, 1.2), "elbowL": (0.8, -0.4, -0.6), "elbowR": (0.8, -0.4, -0.6), "look": (-1, 0, 0)}
+    loop.append(("await", 1.4, keyed([(0, hands), (0.7, hands | {"hip": (0, -0.05, -0.112)})], 1.4)))
+    down3 = {"hip": (0, -0.2, -0.33), "lean": (66, 0, 0), "waist": (10, 0, 0), "chest": (6, 0, 0), "look": (6, 0, 0), "footL": (0.24, 0.0, 0.1, 4, 10), "footR": (0.24, -0.24, 0.13, 25, 10), "groundR": (0.12, 0.62, 0.2, 1), "handL": (0.2, 0.34, 1.05), "elbowL": (1, -0.6, 0.2), "elbowR": (1, 0, 0), "wristR": (12,)}
+    loop.append(("stance", 2.0, keyed([(0, down3), (1.0, down3 | {"hip": (0, -0.2, -0.337)})], 2.0)))
+    over = down3 | {"footL": (0.27, -0.06, 0.1, 4, 12), "footR": (0.27, -0.06, 0.1, 4, 12), "groundR": (0.0, 0.5, 0.24, 1), "handL": (0.22, 0.22, 1.0)}
+    loop.append(("center", 2.0, keyed([(0, over), (1.0, over | {"hip": (0, -0.2, -0.336)})], 2.0)))
+
+    walk_arms, run_arms = ((0.31, -0.12, 0.95), (0.33, 0.04, 0.93), (0.26, 0.26, 1.02)), ((0.29, -0.2, 1.12), (0.3, 0.1, 0.98), (0.12, 0.33, 1.43))
+    loop.append(("walk", 1.0, stride(1.0, [(0, 0.3, 0.12, -14), (0.08, 0.24, 0.1, 0), (0.45, -0.18, 0.105, 4), (0.6, -0.33, 0.17, 38), (0.75, -0.12, 0.23, 34), (0.9, 0.2, 0.17, -4)], -0.03, 4, 5, walk_arms, 0.11, 4, 0.014)))
+    loop.append(("run", 0.62, stride(0.62, [(0, 0.3, 0.12, -6), (0.06, 0.25, 0.1, 0), (0.3, -0.28, 0.13, 18), (0.38, -0.44, 0.22, 52), (0.52, -0.48, 0.46, 88), (0.68, -0.1, 0.46, 62), (0.82, 0.3, 0.38, 14), (0.93, 0.42, 0.22, -8)], -0.07, 11, 8, run_arms, 0.095, 9, 0.032)))
+    loop.append(("sprint", 0.46, stride(0.46, [(0, 0.3, 0.14, 4), (0.05, 0.22, 0.115, 8), (0.21, -0.38, 0.17, 34), (0.3, -0.58, 0.32, 70), (0.45, -0.5, 0.6, 104), (0.62, -0.02, 0.6, 70), (0.78, 0.44, 0.5, 14), (0.91, 0.5, 0.28, -8)], -0.07, 17, 10, ((0.28, -0.28, 1.16), (0.3, 0.12, 0.96), (0.09, 0.36, 1.5)), 0.085, 9, 0.04)))
+    low_arms = ((0.27, 0.12, 1.08), (0.28, 0.2, 1.05), (0.24, 0.32, 1.14))
+    loop.append(("backpedal", 0.5, stride(0.5, [(0, -0.4, 0.13, 22), (0.1, -0.32, 0.1, 6), (0.45, 0.16, 0.1, 0), (0.55, 0.2, 0.15, -10), (0.75, -0.08, 0.27, 25), (0.92, -0.38, 0.2, 38)], -0.17, 26, 5, low_arms, 0.15, 10, 0.012)))
+    for name, sgn in (("shuffleL", 1), ("shuffleR", -1)):
+        def slide(t, sgn=sgn):
+            u = t / 0.5
+            p = keyed([(0, ready)])(0)
+            lead, trail = ("L", "R") if sgn > 0 else ("R", "L")
+            for s, ph, o in ((lead, u, 0.3), (trail, (u + 0.5) % 1, 0.17)):
+                a = 2 * math.pi * ph
+                x = o + 0.12 * math.cos(a) * (1 if s == lead else -1)
+                p["foot" + s] = (x, -0.02, 0.1 + 0.07 * max(0, math.sin(a + math.pi)), 4, 8)
+            p["hip"] = (0.02 * sgn, -0.09, -0.17 + 0.012 * math.cos(4 * math.pi * u))
+            return p
+        loop.append((name, 0.5, slide))
+    push = {"hip": (0, -0.12, -0.17), "lean": (27, 0, 0), "waist": (6, 0, 0), "chest": (4, 0, 0), "look": (-2, 0, 0), "handL": (0.13, 0.44, 1.41), "handR": (0.13, 0.44, 1.41), "elbowL": (0.9, -0.3, -0.7), "elbowR": (0.9, -0.3, -0.7), "wristL": (45,), "wristR": (45,)}
+
+    def shove(t):
+        u = t / 0.6
+        p = STAND | push
+        for s, ph in (("L", u), ("R", (u + 0.5) % 1)):
+            lift = max(0, math.sin(2 * math.pi * ph))
+            p["foot" + s] = (0.22, -0.16 + 0.12 * math.cos(2 * math.pi * ph), 0.105 + 0.07 * lift, 14 + 10 * lift, 10)
+        p["waist"], p["hip"] = (6, 0, 6 * math.sin(2 * math.pi * u)), (0.02 * math.sin(2 * math.pi * u), -0.12, -0.17 - 0.012 * math.cos(4 * math.pi * u))
+        return p
+    loop.append(("block", 0.6, shove))
+    joy = {"handL": (0.3, 0.1, 1.98), "handR": (0.3, 0.1, 1.98), "elbowL": (1, 0.2, 0), "elbowR": (1, 0.2, 0), "chest": (-6, 0, 0), "look": (-16, 0, 0)}
+    loop.append(("celebrate", 0.8, keyed([(0, joy | {"hip": (0, 0, -0.14), "handL": (0.34, 0.16, 1.75), "handR": (0.34, 0.16, 1.75)}), (0.22, joy | {"hip": (0, 0, 0.2), "footL": (0.16, -0.08, 0.32, 40, 6), "footR": (0.14, 0.04, 0.3, 36, 6)}), (0.5, joy | {"hip": (0, 0, -0.05)})], 0.8)))
+
+    # Poses laid over the legs.
+    hold = {"lean": (3, 0, 0), "waist": (2, 0, -14), "chest": (0, 0, -16), "look": (0, 0, 0), "handR": (0.12, 0.23, 1.45), "handL": (-0.02, 0.27, 1.42), "elbowR": (1, -0.2, -0.7), "elbowL": (0.6, 0.1, -1)}
+    loop.append(("pocket", 1.0, keyed([(0, hold), (0.5, hold | {"handR": (0.12, 0.23, 1.465), "handL": (-0.02, 0.27, 1.435)})], 1.0)))
+    tuck = {"handR": (0.1, 0.27, 1.27), "elbowR": (0.75, -1, -0.5), "wristR": (-20,)}
+    loop.append(("tuck", 1.0, keyed([(0, tuck)])))
+    grab = {"chest": (-4, 0, 0), "look": (-14, 0, 0), "handL": (0.07, 0.38, 1.74), "handR": (0.07, 0.38, 1.74), "elbowL": (1, 0.1, -0.6), "elbowR": (1, 0.1, -0.6), "wristL": (15,), "wristR": (15,)}
+    loop.append(("reach", 1.0, keyed([(0, grab)])))
+
+    once = []
+    set_feet = {"footL": (0.2, 0.18, 0.1, 0, 10), "footR": (0.2, -0.25, 0.1, 5, 40)}
+    once.append(("throw", 0.8, keyed([
+        (0, set_feet | {"lean": (-2, 0, -35), "waist": (-4, 0, -14), "chest": (-4, 0, -14), "handR": (0.3, -0.12, 1.66), "elbowR": (1, -0.4, 0.1), "handL": (0.06, 0.44, 1.45), "elbowL": (0.8, 0, -0.5), "wristR": (30,), "look": (0, 0, 0)}),
+        (0.1, set_feet | {"footL": (0.17, 0.36, 0.1, 0, 5), "lean": (4, 0, 5), "waist": (4, 0, 4), "chest": (4, 0, 6), "handR": (0.17, 0.3, 1.93), "elbowR": (1, 0.3, -0.2), "handL": (0.24, 0.16, 1.2), "wristR": (0,), "look": (0, 0, 0)}),
+        (0.28, {"footL": (0.17, 0.36, 0.1, 0, 5), "footR": (0.18, -0.24, 0.17, 45, 10), "hip": (0, 0.1, -0.05), "lean": (12, 0, 20), "waist": (8, 0, 8), "chest": (8, 0, 14), "handR": (-0.08, 0.42, 1.22), "elbowR": (0.8, 0.4, 0.3), "handL": (0.27, -0.02, 1.12), "look": (2, 0, 0)}),
+        (0.8, {"footL": (0.17, 0.3, 0.1, 0, 5), "footR": (0.18, -0.02, 0.1, 0, 10), "hip": (0, 0.08, -0.03)})])))
+    once.append(("kick", 1.0, keyed([
+        (0, {"footL": (0.16, 0.02, 0.1, 0, 5), "footR": (0.06, 0.28, 0.13, 28, 10), "hip": (0, -0.04, -0.05), "lean": (-6, 6, 12), "waist": (8, 0, -14), "chest": (8, 0, -14), "handL": (0.42, 0.24, 1.44), "handR": (0.36, -0.2, 1.2), "look": (24, 0, 0)}),
+        (0.2, {"footL": (0.14, 0.02, 0.15, 30, 5), "footR": (-0.02, 0.74, 1.02, -6, 5), "hip": (0, 0.06, 0.02), "lean": (-16, 4, 20), "waist": (12, 0, -10), "chest": (14, 0, -12), "handL": (0.26, 0.4, 1.36), "handR": (0.42, -0.24, 1.32), "look": (6, 0, 0)}),
+        (0.5, {"footL": (0.14, 0.08, 0.1, 0, 5), "footR": (0.08, 0.46, 0.4, 10, 5), "hip": (0, 0.1, -0.03), "handL": (0.34, 0.2, 1.1), "look": (-6, 0, 0)}),
+        (1.0, {"footL": (0.14, 0.05, 0.1, 0, 5), "footR": (0.14, 0.2, 0.1, 0, 5), "hip": (0, 0.1, -0.03), "look": (-8, 0, 0)})])))
+    once.append(("juke", 0.45, keyed([
+        (0, ready | {"lean": (16, 0, 0)}),
+        (0.14, {"hip": (0.16, 0, -0.2), "lean": (16, 16, 12), "waist": (4, -10, 6), "chest": (4, -8, 6), "footL": (0.44, 0.08, 0.1, 0, 14), "footR": (0.06, -0.12, 0.18, 30, 0), "handL": (0.36, 0.2, 1.16), "handR": (0.2, 0.28, 1.2), "look": (4, 0, 0)}),
+        (0.32, {"hip": (-0.12, 0.04, -0.12), "lean": (18, -14, -14), "footL": (0.12, -0.2, 0.2, 40, 0), "footR": (0.36, 0.12, 0.12, 4, 10), "handL": (0.2, 0.3, 1.3), "look": (4, 0, 0)}),
+        (0.45, {"hip": (0, 0, -0.08), "lean": (16, 0, 0), "footL": (0.12, 0.2, 0.3, 10, 0), "footR": (0.12, -0.2, 0.12, 20, 0), "handR": (0.2, 0.28, 1.3)})])))
+
+    prone = {"hip": (0, 0, -0.81), "lean": (88, 0, 0), "waist": (-6, 0, 0), "chest": (-6, 0, 0), "look": (60, 0, 12), "footL": (0.2, -0.83, 0.12, 78, 14), "footR": (0.15, -0.8, 0.12, 82, 10), "groundL": (0.36, 0.76, 0.07, 1), "groundR": (0.3, 0.9, 0.07, 1), "elbowL": (1, -0.5, 0), "elbowR": (1, -0.5, 0)}
+    once.append(("fall", 0.75, keyed([
+        (0, {"hip": (0, 0, -0.1), "lean": (24, 0, 0), "footL": (0.12, 0.2, 0.14, 0, 0), "footR": (0.12, -0.35, 0.2, 45, 0), "handL": (0.26, 0.3, 1.2), "handR": (0.2, 0.25, 1.25), "look": (10, 0, 0)}),
+        (0.2, {"hip": (0, 0.06, -0.42), "lean": (55, 8, 10), "footL": (0.14, -0.3, 0.14, 40, 0), "footR": (0.14, -0.62, 0.2, 75, 0), "handL": (0.3, 0.42, 1.4), "handR": (0.14, 0.27, 1.27), "look": (24, 0, 0)}),
+        (0.38, prone | {"hip": (0, 0.02, -0.8), "look": (50, 0, 10), "footL": (0.2, -0.76, 0.34, 100, 14), "footR": (0.15, -0.8, 0.26, 95, 10)}),
+        (0.55, prone | {"hip": (0, 0, -0.795)}), (0.75, prone)])))
+    supine = {"hip": (0, 0, -0.82), "lean": (-86, 0, 0), "waist": (4, 0, 0), "chest": (4, 0, 0), "look": (-66, 0, -10), "footL": (0.2, 0.62, 0.11, -28, 12), "footR": (0.16, 0.86, 0.1, -58, 14), "groundL": (0.5, -0.5, 0.07, 1), "groundR": (0.24, -0.28, 0.32, 1), "elbowL": (1, -0.4, 0), "elbowR": (1, -0.4, 0)}
+    once.append(("knocked", 0.8, keyed([
+        (0, {"hip": (0, 0, -0.06), "lean": (4, 0, 0), "handL": (0.3, 0.3, 1.25), "handR": (0.2, 0.25, 1.25)}),
+        (0.18, {"hip": (0, -0.12, -0.3), "lean": (-32, -6, 0), "waist": (10, 0, 0), "chest": (12, 0, 0), "footL": (0.16, 0.42, 0.2, -20, 5), "footR": (0.16, 0.3, 0.12, -10, 5), "handL": (0.42, 0.34, 1.35), "handR": (0.16, 0.27, 1.27), "look": (4, 0, 0)}),
+        (0.4, supine | {"footL": (0.2, 0.66, 0.62, -50, 12), "footR": (0.16, 0.74, 0.5, -60, 14), "look": (-40, 0, 0), "groundR": (0.24, -0.28, 0.32, 1)}),
+        (0.8, supine)])))
+    once.append(("tackle", 0.7, keyed([
+        (0, {"hip": (0, 0, -0.2), "lean": (34, 0, 0), "footL": (0.16, 0.1, 0.12, 5, 0), "footR": (0.16, -0.4, 0.2, 40, 0), "handL": (0.3, 0.46, 1.4), "handR": (0.3, 0.46, 1.4), "elbowL": (1, 0, 0), "elbowR": (1, 0, 0), "look": (-4, 0, 14)}),
+        (0.16, {"hip": (0, 0.14, -0.38), "lean": (52, 0, 0), "footL": (0.16, -0.36, 0.16, 50, 0), "footR": (0.16, -0.6, 0.2, 64, 0), "handL": (0.1, 0.44, 1.36), "handR": (0.1, 0.44, 1.32), "elbowL": (1, 0, 0), "elbowR": (1, 0, 0), "look": (12, 0, 24)}),
+        (0.4, prone | {"hip": (0, 0.02, -0.79), "lean": (84, 10, 0), "groundL": (0.12, 0.92, 0.16, 1), "groundR": (0.12, 0.96, 0.12, 1), "footL": (0.2, -0.78, 0.26, 95, 14)}),
+        (0.7, prone | {"groundL": (0.16, 0.9, 0.12, 1), "groundR": (0.14, 0.94, 0.09, 1)})])))
+    fly = {"hip": (0, 0.05, -0.38), "lean": (76, 0, 0), "chest": (-10, 0, 0), "look": (8, 0, 0), "handL": (0.12, 0.2, 2.0), "handR": (0.12, 0.2, 2.0), "elbowL": (1, 0, 0), "elbowR": (1, 0, 0), "footL": (0.12, -0.8, 0.44, 85, 0), "footR": (0.12, -0.72, 0.62, 100, 0)}
+    once.append(("dive", 0.7, keyed([(0, fly | {"hip": (0, 0, -0.22), "lean": (44, 0, 0), "footL": (0.12, -0.3, 0.16, 50, 0)}), (0.16, fly), (0.42, prone | {"groundL": (0.2, 1.05, 0.08, 1), "groundR": (0.2, 1.1, 0.08, 1), "look": (30, 0, 0)}), (0.7, prone)])))
+    kneel = {"hip": (0, -0.05, -0.42), "lean": (36, 0, 0), "footL": (0.17, 0.22, 0.1, 0, 8), "footR": (0.15, -0.46, 0.14, 60, 4), "groundL": (0.22, 0.28, 0.6, 1), "groundR": (0.26, 0.4, 0.16, 0.8), "look": (6, 0, 0)}
+    once.append(("rise", 0.9, keyed([(0, prone), (0.3, prone | {"hip": (0, -0.12, -0.6), "lean": (62, 0, 0), "footL": (0.17, -0.3, 0.16, 50, 8), "footR": (0.16, -0.6, 0.12, 72, 8), "groundL": (0.26, 0.5, 0.07, 1), "groundR": (0.26, 0.5, 0.07, 1), "look": (30, 0, 0)}), (0.55, kneel), (0.9, {"hip": (0, 0, -0.03)})])))
+    once.append(("situp", 0.9, keyed([(0, supine), (0.3, supine | {"hip": (0, -0.05, -0.76), "lean": (-26, 0, 0), "waist": (20, 0, 0), "chest": (16, 0, 0), "look": (10, 0, 0), "footL": (0.2, 0.44, 0.1, 0, 12), "footR": (0.18, 0.36, 0.1, 0, 14), "groundL": (0.4, -0.26, 0.08, 1), "groundR": (0.4, -0.26, 0.08, 1)}), (0.6, {"hip": (0, 0.1, -0.42), "lean": (44, 0, 0), "footL": (0.2, 0.3, 0.1, 0, 10), "footR": (0.18, 0.04, 0.12, 20, 10), "groundL": (0.24, 0.3, 0.55, 1), "groundR": (0.24, 0.26, 0.55, 1)}), (0.9, {"hip": (0, 0.05, -0.03), "footL": (0.14, 0.05, 0.1, 0, 8)})])))
+    return [(n, d, f, True) for n, d, f in loop] + [(n, d, f, False) for n, d, f in once]
+
+
+def animate(rig, bones):
+    body = Body(rig, bones)
+    bpy.context.scene.render.fps = FPS
+    rig.animation_data_create()
+    for b in rig.pose.bones:
+        b.rotation_mode = "QUATERNION"
+    for name, seconds, pose, loop in moves():
+        act = bpy.data.actions.new(name)
+        act.use_fake_user = True
+        rig.animation_data.action = act
+        frames = max(2, round(seconds * FPS))
+        last = {}
+        for i in range(frames + 1):
+            t = seconds * i / frames
+            for n, m in body.basis(body.solve(pose(t % seconds if loop else t))).items():
+                b, q = rig.pose.bones[n], m.to_quaternion()
+                if n in last and last[n].dot(q) < 0:
+                    q = -q
+                last[n] = q.copy()
+                b.rotation_quaternion = q
+                b.keyframe_insert("rotation_quaternion", frame=i)
+                if n == "hips":
+                    b.location = m.to_translation()
+                    b.keyframe_insert("location", frame=i)
+    rig.animation_data.action = bpy.data.actions["idle"]
+    for b in rig.pose.bones:
+        b.location, b.rotation_quaternion = (0, 0, 0), Quaternion()

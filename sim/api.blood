@@ -111,7 +111,8 @@ pub fn api_view(g: Game, mut out: [f64]) {
         out[b + 3] = std.f64.hypot(m.vx, m.vy)
         out[b + 4] = m.down
         out[b + 5] = flag(m.lock != NONE)
-        out[b + 6] = m.burst
+        // Below zero means a dive, above zero a juke.
+        out[b + 6] = if m.diving { -m.burst } else { m.burst }
         out[b + 7] = m.job.code()
     }
 }

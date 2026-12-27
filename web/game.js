@@ -1,6 +1,8 @@
 // Ties it together: input in, sixty ticks a second of Blood, one picture out.
 import { loadSim, S, Phase, Kind, CUES, NONE, Button } from "./sim.js";
 import { Stage, THROW_KEYS } from "./scene.js";
+import { loadPlayer } from "./figures.js";
+import { loadStadium } from "./stadium.js";
 import { Hud, $, fillKeys } from "./hud.js";
 import { CLUBS, roster } from "./clubs.js";
 import * as sound from "./sound.js";
@@ -84,7 +86,7 @@ function frame(ms) {
     if (left < STEP) tapped |= input[0] & ~(Button.Sprint | Button.Lob);
     while (left >= STEP) { left -= STEP; tick(input); }
   }
-  hud.update(now); stage.render(mode === "play" ? dt * speed : 0, was, now, Math.min(1, left / STEP));
+  hud.update(now); stage.pace(dt); stage.render(mode === "play" ? dt * speed : 0, was, now, Math.min(1, left / STEP));
 }
 
 addEventListener("keydown", (e) => {
@@ -103,7 +105,7 @@ $("pause").addEventListener("cancel", (e) => { e.preventDefault(); togglePause()
 
 async function boot() {
   fillKeys($("keys")); fillKeys($("keys2")); showChoice();
-  sim = await loadSim(); hud = new Hud(sim); hud.onCall = (p) => { sim.call(p); sound.play("click"); };
+  [sim] = await Promise.all([loadSim(), loadPlayer(), loadStadium()]); hud = new Hud(sim); hud.onCall = (p) => { sim.call(p); sound.play("click"); };
   now = sim.blank(); was = sim.blank();
   await Promise.race([Promise.all(["900 40px 'Big Shoulders Display'", "800 40px Barlow"].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   stage = new Stage($("view")); dress(); sim.start({ ...choice, human: NONE, seed: 5 }); sim.read(now); was.set(now);

@@ -44,6 +44,7 @@ On defense, let go of the stick and the computer plays your man's assignment.
 | `sim/rules.blood` | Downs, clock, scoring, penalties |
 | `sim/api.blood` | The functions the page calls |
 | `web/` | Drawing, sound, menus and input |
+| `art/` | Blender scripts for the players, their moves, the ball and the stadium, with the `.blend` files they make |
 | `tools/season.mjs` | Computer against computer, with averages, for balance |
 | `tools/pilot.mjs` | A scripted person against the computer, for fairness and hangs |
 
@@ -52,6 +53,20 @@ runs 60 ticks a second from a seed, so the same seed and buttons replay the same
 
 Enum order in `sim/types.blood` is mirrored in `sim/codes.blood` and `web/sim.js`, and
 the lists in `web/clubs.js` follow `PLAYS`, `SHELLS` and `CLUBS`. Change them together.
+
+## The Blender models
+
+Open `art/player.blend` or `art/stadium.blend` in Blender 5.3 to look around. The scripts are the
+source, though: a rebuild overwrites the `.blend` files, so make lasting changes in `art/player.py`
+(the body), `art/moves.py` (every move, posed by hips, feet and hands) or `art/stadium.py`.
+
+```sh
+pip install bpy==5.3.1                   # Blender as a Python 3.13 module
+art/build.sh && ./build.sh               # models, then the game
+```
+
+`./build.sh` alone uses the finished models in `art/out/`, so you only need Blender to change them.
+The page paints each uniform itself, on the layout listed near the top of `art/player.py`.
 
 ## House rules
 
