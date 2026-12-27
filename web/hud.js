@@ -49,7 +49,7 @@ export class Hud {
     }
     this.put("quarter", ORD[v[S.quarter]]); this.put("clock", clockText(v[S.clock])); this.put("down", phase === Phase.Final ? "Final" : downText(v));
     const pc = Math.max(0, Math.ceil(v[S.playClock])), waiting = phase === Phase.PlayCall || phase === Phase.PreSnap;
-    this.put("playclock", waiting ? String(pc) : ""); $("playclock").classList.toggle("low", waiting && pc <= 5);
+    this.put("playclock", waiting ? String(pc) : ""); $("playclock").hidden = !waiting; $("playclock").classList.toggle("low", waiting && pc <= 5);
     if (phase !== this.phase) {
       this.phase = phase;
       $("banner").hidden = phase !== Phase.Dead; if (phase === Phase.Dead) this.announce(v);

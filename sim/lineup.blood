@@ -23,7 +23,7 @@ priv fn Game.suit_up(mut g: Game) {
         let c = CLUBS[g.club[side]]
         let attack = side == g.poss
         // The computer's side gets a small edge or handicap from the difficulty.
-        let lift: f64 = if g.human == NONE || g.human == side { 0.0 } else { g.level.to_f64() * 0.05 - 0.05 }
+        let lift: f64 = if g.human == NONE || g.human == side { 0.0 } else { g.level.to_f64() * 0.055 - 0.08 }
         let top = if attack { OFF_TOP[slot] } else { DEF_TOP[slot] }
         let power = if attack { OFF_POWER[slot] } else { DEF_POWER[slot] }
         let skill = if attack { OFF_SKILL[slot] } else { DEF_SKILL[slot] }

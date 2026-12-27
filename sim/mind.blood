@@ -146,11 +146,12 @@ priv fn Game.block(g: Game, i: u64) -> Want {
     let n = std.f64.max(gap(f.x, f.y, gx, gy), 0.1)
     let play = PLAYS[g.off_call % 14]
     let protecting = g.kind == .Scrimmage && g.flow != .Run && (play.style == .Pass || play.style == .PlayAction)
-    let lead: f64 = if protecting { 1.5 } else { 0.6 }
+    // In protection, get between the rusher and the ball well before he arrives.
+    let lead: f64 = if protecting { clamp(apart(m, f) * 0.9 + 0.5, 1.0, n * 0.7 + 0.3) } else { 0.6 }
     let tx = f.x + (gx - f.x) / n * lead + f.vx * 0.15
     let ty = f.y + (gy - f.y) / n * lead + f.vy * 0.15
     if protecting && d * (tx - g.los) > 0.5 { return head_for(m, g.los - d * 1.4, ty, m.top * 0.7) }
-    head_for(m, tx, ty, m.top * (if protecting { 0.8 } else { 0.95 }))
+    head_for(m, tx, ty, m.top * (if protecting { 1.0 } else { 0.95 }))
 }
 
 priv fn Game.cover_man(g: Game, m: Man) -> Want {
@@ -221,7 +222,7 @@ priv fn Game.defend(g: Game, i: u64) -> Want {
             let q = g.men[g.poss * 11]
             // The ends keep outside the quarterback until they're past the line.
             let wide: f64 = if (slot == 0 || slot == 3) && d * (m.x - g.los) > -3.0 { (m.y - g.spot_y) * 0.5 } else { 0.0 }
-            head_for(m, q.x, q.y + wide, m.top * 0.95)
+            head_for(m, q.x, q.y + wide, m.top * 0.86)
         }
         .Man => g.cover_man(m)
         .Zone => {
@@ -246,7 +247,7 @@ pub fn Game.think(g: Game, i: u64) -> Want {
         // Until the person takes over, he drops back the way he was coached to.
         return head_for(m, m.ax, m.ay, m.top * 0.8)
     }
-    if steering && !waiting && g.flow != .Kicked && (pushing || g.ball.holder == i || side != g.ball_side()) {
+    if steering && !waiting && g.flow != .Kicked && (pushing || g.ball.holder == i) {
         let quick: f64 = if g.held(SPRINT) && g.stamina > 0.02 { 1.0 } else { 0.84 }
         let boost: f64 = if m.burst > 0.0 { 1.12 } else { 1.0 }
         let v = m.top * quick * boost

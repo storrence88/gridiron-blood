@@ -17,7 +17,7 @@ function fieldTexture(home, away) {
     g.font = `900 ${6.6 * k}px 'Big Shoulders Display', Impact, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
     g.fillStyle = club.trim; g.fillText(club.name.toUpperCase(), 0, 0.4 * k, 48 * k); g.restore();
   };
-  end(0, home, false); end(110, away, true);
+  end(0, home, false); end(110, away, false);
   // Grain, so the grass isn't flat color.
   for (let i = 0; i < 26000; i++) { g.fillStyle = i % 2 ? "rgba(255,255,255,.035)" : "rgba(0,0,0,.05)"; g.fillRect(Math.random() * W, Math.random() * H, 2, 5); }
   g.fillStyle = "#f3f5ef";
@@ -80,7 +80,7 @@ function badge(text, fill, ink) {
   g.fillStyle = fill; g.beginPath(); g.roundRect(10, 10, 76, 76, 18); g.fill(); g.lineWidth = 6; g.strokeStyle = ink; g.stroke();
   g.fillStyle = ink; g.font = "800 58px 'Barlow', sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 48, 52);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); s.scale.setScalar(1.7); s.renderOrder = 9; return s;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); s.scale.setScalar(1.55); s.renderOrder = 9; return s;
 }
 
 /** Which key throws to each receiver slot, 1 to 5. The page's controls use the same table. */
@@ -193,9 +193,9 @@ export class Stage {
 
   aimCamera(dt, v, live, flow, holder, human, poss) {
     const kick = v[S.kind] !== Kind.Scrimmage, fg = v[S.kind] === Kind.FieldGoal, watching = human === NONE, defending = !watching && human !== poss;
-    let fx = v[S.bx], fy = v[S.by], back = defending ? 19 : 15.5, up = defending ? 13 : 10.5, ahead = defending ? 7 : 9;
+    let fx = v[S.bx], fy = v[S.by], back = 22.5, up = defending ? 16 : 14.5, ahead = defending ? 6 : 8;
     if (!live && !kick) { fx = v[S.los]; fy = v[S.spotY]; }
-    if (live && flow === Flow.Run) { back = 14; up = 9.5; ahead = 7; }
+    if (live && flow === Flow.Run) { back = 17; up = 12; ahead = 7; }
     if (live && flow === Flow.Air) { fx += 3; back += 2; up += 2; }
     if (kick && !fg && live && flow === Flow.Kicked) { back = 22; up = 15; ahead = 4; }
     if (kick && !live && !fg) { back = 17; up = 11; ahead = 14; }
@@ -204,7 +204,7 @@ export class Stage {
     if (this.camera.aspect < 1) { back *= 1.25; up *= 1.2; }
     const cut = this.cut; this.cut = false;
     this.focus.lerp(at(fx, MID + (fy - MID) * 0.82, 0, this.p), cut ? 1 : 1 - Math.exp(-dt * (live ? 5 : 3)));
-    this.q.copy(this.focus); this.q.y = up; this.q.z += back; this.q.x *= 0.92;
+    this.q.copy(this.focus); this.q.y = up; this.q.z = Math.min(this.q.z + back, 73); this.q.x *= 0.92;
     this.eye.lerp(this.q, cut ? 1 : 1 - Math.exp(-dt * 6));
     this.look.copy(this.focus); this.look.y = fg && live ? Math.min(v[S.bz] * 0.6, 6) : 0.8; this.look.z -= ahead;
     this.camera.position.copy(this.eye); this.camera.lookAt(this.look);

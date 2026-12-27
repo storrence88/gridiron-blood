@@ -43,7 +43,7 @@ export const DEFENSE = [
 
 const FIRST = "Amos Beck Cato Dre Elio Fitz Gus Hollis Ike Jonah Kip Lorne Milo Nash Otis Pax Quill Rafe Silas Tuck Uriah Vance Wes Xavi York Zeke Abel Boone Cruz Dash".split(" ");
 const LAST = "Abara Bellweather Castellan Drummond Eastlake Farrow Garrity Holloway Ingram Juarez Kowalczyk Lindqvist Marchetti Nwosu Okafor Pemberton Quigley Rosales Stavros Thackeray Underhill Vandermeer Whitlock Ximenez Yarborough Zielinski Ashdown Brightwell Coppersmith Delacroix Fontaine Greaves Hathaway".split(" ");
-const OFF_NUMBERS = [[3, 18], [20, 39], [80, 89], [10, 19], [11, 88], [81, 89], [70, 79], [60, 69], [50, 59], [60, 69], [70, 79]];
+const OFF_NUMBERS = [[3, 18], [20, 39], [80, 89], [10, 19], [1, 17], [81, 89], [70, 79], [60, 69], [50, 59], [60, 69], [70, 79]];
 const DEF_NUMBERS = [[90, 99], [91, 98], [90, 97], [92, 99], [50, 59], [52, 58], [40, 57], [21, 29], [22, 39], [30, 38], [31, 43]];
 
 /** Two units of eleven for a club, the same every time. */

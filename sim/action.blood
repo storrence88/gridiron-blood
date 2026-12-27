@@ -5,6 +5,7 @@ namespace gridiron
 const GRAVITY: f64 = 10.7
 const POST_HALF: f64 = 3.08
 const BAR: f64 = 3.33
+const BLOCK_ORDER: [u64; 11] = [10, 6, 9, 7, 8, 5, 4, 3, 2, 1, 0]
 
 pub fn Game.start_flow(mut g: Game, f: Flow) {
     g.flow = f
@@ -52,9 +53,10 @@ priv fn Game.pick_blocks(mut g: Game) {
         let j = g.men[side * 11 + s].lock
         if j != NONE { taken[j % 11] = true }
     }
-    // The line picks first, from the middle out, then everyone else.
-    for n in 0..11 {
-        let s = 10 - n
+    let style = PLAYS[g.off_call % 14].style
+    let protecting = g.kind == .Scrimmage && (g.flow == .Pocket || g.flow == .Air) && (style == .Pass || style == .PlayAction)
+    // The tackles pick first, then the guards, the center and everyone else.
+    for s in BLOCK_ORDER {
         let i = side * 11 + s
         let m = g.men[i]
         if i == g.ball.holder || m.lock != NONE || m.down > 0.0 { continue }
@@ -67,7 +69,8 @@ priv fn Game.pick_blocks(mut g: Game) {
             let e = g.men[foes + f]
             if e.down > 0.0 { continue }
             if g.flow == .Pocket && g.kind == .Scrimmage && s >= 6 && f >= 7 { continue }
-            let cost = apart(m, e) + gap(e.x, e.y, gx, gy) * 0.45
+            if protecting && e.job != .Rush { continue }
+            let cost = if protecting { std.f64.abs(m.y - e.y) + std.f64.abs(m.x - e.x) * 0.5 } else { apart(m, e) + gap(e.x, e.y, gx, gy) * 0.45 }
             let cost2 = if foes + f == m.who { cost - 1.0 } else { cost }
             if cost2 < low {
                 low = cost2
@@ -91,7 +94,7 @@ priv fn Game.grapple(mut g: Game) {
         let j = m.who
         let f = g.men[j]
         if f.lock != NONE || f.free > 0.0 || f.down > 0.0 || f.diving { continue }
-        if apart(m, f) < 1.25 {
+        if apart(m, f) < (if pocket { 1.5 } else { 1.25 }) {
             g.men[i].lock = j
             g.men[j].lock = i
         }
@@ -110,7 +113,7 @@ priv fn Game.grapple(mut g: Game) {
         let vy: f64 = 0.0
         if pocket {
             // The rush walks the blocker back toward the ball.
-            let v = clamp(1.15 - edge * 4.0, 0.2, 2.6)
+            let v = clamp((if g.human == side { 0.7 } else { 1.15 }) - edge * 4.0, 0.2, 2.6)
             vx = (gx - f.x) / n * v
             vy = (gy - f.y) / n * v * 0.6
         } else {
@@ -122,7 +125,9 @@ priv fn Game.grapple(mut g: Game) {
         g.men[i].vy = vy
         g.men[j].vx = vx
         g.men[j].vy = vy
-        let rate = (if pocket { 0.52 } else { 0.42 }) * std.f64.exp(-edge * 3.5)
+        // A person needs longer than the computer to find a receiver.
+        let rush: f64 = if g.human == side { 0.16 + g.level.to_f64() * 0.08 } else { 0.52 }
+        let rate = (if pocket { rush } else { 0.55 }) * std.f64.exp(-edge * 3.5)
         // A person's own defender can fight off a block by working at it.
         let work: f64 = if j == g.controlled && g.human == side_of(j) && g.hit(ACTION | TRICK) { 0.2 } else { 0.0 }
         if g.chance(rate * TICK + work) || apart(b, f) > 2.2 {
@@ -211,12 +216,14 @@ priv fn Game.tackles(mut g: Game) {
         let i = other(side) * 11 + s
         let m = g.men[i]
         if m.down > 0.0 || m.cool > 0.0 { continue }
-        let reach: f64 = if m.diving { 1.75 } else { 1.1 }
+        let mine = i == g.controlled && g.human == side_of(i)
+        let reach: f64 = if m.diving { 1.8 } else if mine { 1.3 } else { 1.1 }
         if apart(m, c) > reach { continue }
         let p = 0.70 + (m.skill - 0.65) * 0.9 - (c.power - 0.4) * 0.5
         if g.flow == .Pocket { p = 0.8 }
         if m.lock != NONE { p *= 0.22 }
         if m.diving { p *= 0.85 }
+        if mine { p += 0.12 }
         if c.burst > 0.0 && !c.diving { p *= 0.35 }
         if g.chance(clamp(p, 0.05, 0.96)) {
             g.men[i].down = 0.9
@@ -305,6 +312,7 @@ pub fn Game.throw_to(mut g: Game, to: u64, lob: bool) {
         let miss = 0.12 + far * 0.017 * (1.55 - q.skill)
         if rush < 2.0 { miss *= 1.4 }
         if std.f64.hypot(q.vx, q.vy) > 4.0 { miss *= 1.35 }
+        if g.human == other(g.poss) { miss *= 1.5 - g.level.to_f64() * 0.2 }
         if far > 56.0 {
             tx = q.x + (tx - q.x) / far * 56.0
             ty = q.y + (ty - q.y) / far * 56.0

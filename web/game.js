@@ -54,13 +54,13 @@ function begin(human, saved) {
 }
 function toMenu() { mode = "menu"; if ($("pause").open) $("pause").close(); hud.end(); $("resume").hidden = !store.get(SAVE); showChoice(); sound.music(true); }
 function togglePause() {
-  if (mode === "play") { mode = "pause"; $("again").hidden = true; $("back").hidden = false; $("keys2").hidden = false; hud.showStats(now, "Paused"); $("pause").showModal(); }
+  if (mode === "play") { mode = "pause"; $("again").hidden = true; $("back").hidden = false; $("keys2").hidden = false; hud.showStats(now, "Paused"); $("pause").showModal(); $("pause").scrollTop = 0; }
   else if (mode === "pause") { mode = "play"; $("pause").close(); down.clear(); hold = true; lastTime = 0; }
 }
 function finish() {
   mode = "over"; store.set(SAVE, null); const [a, b] = [now[S.score0], now[S.score1]];
   $("again").hidden = false; $("back").hidden = true; $("keys2").hidden = true;
-  hud.showStats(now, a === b ? "Final: a tie" : setup.human === NONE ? "Final" : a > b ? "You win" : "You lose"); $("pause").showModal();
+  hud.showStats(now, a === b ? "Final: a tie" : setup.human === NONE ? "Final" : a > b ? "You win" : "You lose"); $("pause").showModal(); $("pause").scrollTop = 0;
 }
 
 function tick(input) {
