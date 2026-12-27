@@ -164,7 +164,11 @@ export class Stage {
     let stand = "idle";
     if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" : slot > 5 ? "stance" : slot === 0 ? "await" : "ready") : slot < 4 ? "stance" : "ready";
     else if (live) stand = "ready"; else if (joyful && (i === v[S.star] || (slot + v[S.star]) % 3 !== 1)) stand = "celebrate";
+    // How hard he's speeding up or cutting, as an angle to lean.
+    const ax = jumped ? 0 : vx - (f.vx ?? vx), ay = jumped ? 0 : vy - (f.vy ?? vy); f.vx = vx; f.vy = vy;
+    const bend = f.lying || locked || dt <= 0 ? 0 : 0.035 / Math.max(dt, 1 / 60), small = (q, most) => Math.max(-most, Math.min(most, q * bend));
     f.update(dt, {
+      gain: small(ax * cos + ay * sin, 0.2), cut: small(ax * sin - ay * cos, 0.34),
       ahead: vx * cos + vy * sin, aside: vx * sin - vy * cos, stand, block: locked && !f.act, pocket: passer, tuck: holds && live && !passer,
       reach: live && (flow === Flow.Air || flow === Flow.Kicked) && near && v[S.bz] < 5.5 && v[S.bvz] < 0 && !f.act,
     });

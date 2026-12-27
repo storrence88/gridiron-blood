@@ -98,7 +98,10 @@ const quat = (a, i, b, j, t) => { // Moves the turn at a[i] toward b[j] by t, th
 };
 
 // How fast the ground passes under each gait, in yards a second.
-const GAITS = { walk: 1.25, run: 3.7, sprint: 8.1, backpedal: 2.9, shuffleL: 2.2, shuffleR: 2.2 };
+// Yards a second at which each gait's feet stay put on the grass. art/moves.py prints them.
+const GAITS = { walk: 1.41, jog: 2.67, run: 4.52, sprint: 8.04, backpedal: 2.9, shuffleL: 2.2, shuffleR: 2.2 };
+const FORWARD = ["walk", "jog", "run", "sprint"];
+const turned = new THREE.Quaternion(), aim = new THREE.Quaternion(), rest = new THREE.Quaternion();
 
 export class Figure {
   constructor() {
@@ -108,7 +111,8 @@ export class Figure {
     this.bones = bones;
     this.mesh = new THREE.SkinnedMesh(man.geometry); this.mesh.castShadow = true; this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.morphTargetInfluences = [0];
     this.tilt.add(this.mesh); this.mesh.bind(new THREE.Skeleton(bones, man.mesh.skeleton.boneInverses), man.mesh.bindMatrix);
-    const n = bones.length; this.turns = new Float32Array(n * 4); this.hips = new Float32Array(3); this.want = new Float32Array(n * 4); this.wantHips = new Float32Array(3);
+    const n = bones.length; this.hips = new Float32Array(3); this.want = new Float32Array(n * 4); this.wantHips = new Float32Array(3);
+    this.slip = Array.from({ length: n }, () => new THREE.Quaternion()); this.slipHips = new Float32Array(3); this.slipping = 0; this.push = new THREE.Vector2(); this.root.rotation.order = "YXZ";
     this.phase = Math.random(); this.clock = Math.random() * 9; this.act = null; this.layers = { tuck: 0, pocket: 0, reach: 0, block: 0 }; this.fresh = true;
   }
 
@@ -145,13 +149,13 @@ export class Figure {
   update(dt, s) {
     const C = man.clips, all = man.masks.all, speed = Math.hypot(s.ahead, s.aside);
     this.clock += dt;
-    // Pick two gaits that surround his speed, and step in time with the ground.
-    let a = "walk", b = "run", u = 0;
-    if (s.ahead < -0.4 && -s.ahead > Math.abs(s.aside) * 0.8) { a = b = "backpedal"; }
-    else if (Math.abs(s.aside) > Math.abs(s.ahead) * 1.3) { a = b = s.aside > 0 ? "shuffleL" : "shuffleR"; }
-    else if (speed < 3.7) u = Math.max(0, (speed - 1.25) / 2.45); else { a = "run"; b = "sprint"; u = Math.min(1, (speed - 3.7) / 4.1); }
-    const A = C[a], B = C[b], ground = GAITS[a] * (1 - u) + GAITS[b] * u, beat = 1 / (A.seconds * (1 - u) + B.seconds * u);
-    this.phase = (this.phase + dt * beat * Math.min(1.7, Math.max(0.55, speed / ground))) % 1;
+    // Pick the two gaits on either side of his speed, and step in time with the ground.
+    let a = "walk", b = "walk", u = 0, way = "forward";
+    if (s.ahead < -0.4 && -s.ahead > Math.abs(s.aside) * 0.8) a = b = way = "backpedal";
+    else if (Math.abs(s.aside) > Math.abs(s.ahead) * 1.3 && speed < 5.5) a = b = way = s.aside > 0 ? "shuffleL" : "shuffleR";
+    else for (let i = 1; i < FORWARD.length && speed > GAITS[FORWARD[i - 1]]; i++) { a = FORWARD[i - 1]; b = FORWARD[i]; u = Math.min(1, (speed - GAITS[a]) / (GAITS[b] - GAITS[a])); }
+    const A = C[a], B = C[b], reach = GAITS[a] * A.seconds * (1 - u) + GAITS[b] * B.seconds * u;
+    this.phase = (this.phase + dt * Math.min(3, Math.max(0.5, speed / reach))) % 1;
     const still = C[s.stand ?? "idle"];
     this.mix(still, this.clock, 1, all, true);
     const go = Math.min(1, Math.max(0, (speed - 0.25) / 0.7));
@@ -161,17 +165,30 @@ export class Figure {
     this.mix(C.pocket, this.clock, ease("pocket", s.pocket, 10), man.masks.upper, true);
     this.mix(C.tuck, 0, ease("tuck", s.tuck, 12), man.masks.carry, true);
     this.mix(C.reach, 0, ease("reach", s.reach, 14), man.masks.upper, true);
-    let quick = 26;
     if (this.act) {
       const m = this.act; m.t += dt * m.rate; const left = m.clip.seconds - m.t;
       if (left <= 0 && !m.hold) this.act = null;
-      else { this.mix(m.clip, m.t, m.hold ? 1 : Math.min(1, left / 0.18), m.mask, false); quick = m.t < 0.12 ? 34 : 60; }
+      else { this.mix(m.clip, m.t, m.hold ? 1 : Math.min(1, left / 0.18), m.mask, false); }
     }
-    // Ease the whole body toward that pose, so no change of mind ever snaps.
-    const k = this.fresh ? 1 : 1 - Math.exp(-dt * quick); this.fresh = false;
-    for (let i = 0; i < this.bones.length; i++) { quat(this.turns, i * 4, this.want, i * 4, k); this.bones[i].quaternion.fromArray(this.turns, i * 4); }
-    for (let i = 0; i < 3; i++) this.hips[i] += (this.wantHips[i] - this.hips[i]) * k;
+    // When he changes what he's doing, start from where he was and let the difference fade.
+    // Within one move nothing is held back, so every stride keeps its full reach.
+    const doing = (this.act ? this.act.name : way) + (s.stand ?? "idle");
+    if (this.fresh) { this.slipping = 0; this.fresh = false; }
+    else if (doing !== this.doing) {
+      for (let i = 0; i < this.bones.length; i++) this.slip[i].copy(this.bones[i].quaternion).multiply(aim.fromArray(this.want, i * 4).conjugate());
+      for (let i = 0; i < 3; i++) this.slipHips[i] = this.hips[i] - this.wantHips[i];
+      this.slipping = 1;
+    }
+    this.doing = doing; this.slipping = this.slipping < 0.004 ? 0 : this.slipping * Math.exp(-dt * 13);
+    for (let i = 0; i < this.bones.length; i++) {
+      aim.fromArray(this.want, i * 4); if (this.slipping) aim.premultiply(turned.copy(rest).slerp(this.slip[i], this.slipping));
+      this.bones[i].quaternion.copy(aim);
+    }
+    for (let i = 0; i < 3; i++) this.hips[i] = this.wantHips[i] + this.slipHips[i] * this.slipping;
     this.bones[man.index.hips].position.fromArray(this.hips);
+    // He leans into a cut, forward to speed up and back to stop.
+    const part = Math.min(1, dt * 9); this.push.x += ((s.gain ?? 0) - this.push.x) * part; this.push.y += ((s.cut ?? 0) - this.push.y) * part;
+    this.root.rotation.x = -this.push.x; this.root.rotation.z = this.push.y;
   }
 
   /** Where the ball sits in his grip. */
