@@ -4,7 +4,7 @@ namespace gridiron
 
 /// Doubles in a view: a header, then `VIEW_MAN` for each of the 22 men.
 const VIEW_HEAD: u64 = 80
-const VIEW_MAN: u64 = 8
+const VIEW_MAN: u64 = 10
 
 @export("gb_game_size")
 pub fn api_game_size() -> u32 { std.mem.size_of<Game>().to_u32() }
@@ -110,10 +110,14 @@ pub fn api_view(g: Game, mut out: [f64]) {
         out[b + 2] = m.face
         out[b + 3] = std.f64.hypot(m.vx, m.vy)
         out[b + 4] = m.down
-        out[b + 5] = flag(m.lock != NONE)
+        // One more than the man he is blocking or being blocked by, or zero.
+        out[b + 5] = if m.lock != NONE { m.lock.to_f64() + 1.0 } else if m.help != NONE { m.help.to_f64() + 1.0 } else { 0.0 }
         // Below zero means a dive, above zero a juke.
         out[b + 6] = if m.diving { -m.burst } else { m.burst }
         out[b + 7] = m.job.code()
+        // How fast he is winning the block, in yards a second, and the move that got him loose.
+        out[b + 8] = m.drive
+        out[b + 9] = m.feat.to_f64()
     }
 }
 
@@ -129,7 +133,7 @@ pub fn api_diagram(mut scratch: Game, defense: u32, play: u32, mut out: [f64]) {
     g.first = 70.0
     g.spot_y = MID
     g.kind = .Scrimmage
-    g.off_call = if defense == 1 { 6 } else { play.to_u64() }
+    g.off_call = if defense == 1 { FIRST_PASS } else { play.to_u64() }
     g.def_call = if defense == 1 { play.to_u64() } else { 0 }
     g.line_up()
     g.gather()
@@ -152,4 +156,4 @@ pub fn api_diagram(mut scratch: Game, defense: u32, play: u32, mut out: [f64]) {
 
 /// Yards right of the ball where a run aims.
 @export("gb_lane")
-pub fn api_lane(play: u32) -> f64 { PLAYS[play.to_u64() % 14].lane }
+pub fn api_lane(play: u32) -> f64 { PLAYS[play.to_u64() % PLAY_COUNT].lane }

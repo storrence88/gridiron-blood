@@ -30,7 +30,9 @@ function fieldTexture(home, away) {
     const end = (from, club) => {
       g.fillStyle = club.main; g.fillRect(X(0), Y(from + 10), WIDTH * k, 10 * k);
       g.font = `900 ${6.6 * k}px ${DISPLAY}`; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 0.5 * k; g.strokeStyle = club.dark; g.fillStyle = club.trim;
-      g.strokeText(club.name.toUpperCase(), X(MID), Y(from + 5) + 0.4 * k, 48 * k); g.fillText(club.name.toUpperCase(), X(MID), Y(from + 5) + 0.4 * k, 48 * k);
+      // Each end reads the right way up for a team driving toward it.
+      g.save(); g.translate(X(MID), Y(from + 5)); if (!from) g.rotate(Math.PI);
+      g.strokeText(club.name.toUpperCase(), 0, 0.4 * k, 48 * k); g.fillText(club.name.toUpperCase(), 0, 0.4 * k, 48 * k); g.restore();
     };
     end(0, home); end(110, away);
     g.save(); g.translate(X(MID), Y(60)); g.fillStyle = home.main; g.beginPath(); g.arc(0, 0, 5.4 * k, 0, 7); g.fill();
@@ -108,7 +110,7 @@ export function stadium(home, away) {
   const put = (name, x, z, turn, swap = {}, shadow = true) => { const g = new THREE.Group(); for (const p of shapes[name]) { const m = new THREE.Mesh(p.geometry, swap[p.finish] ?? finish[p.finish]); m.castShadow = shadow; m.receiveShadow = true; g.add(m); } g.position.set(x, 0, z); g.rotation.y = turn; group.add(g); return g; };
   const field = new THREE.Mesh(new THREE.PlaneGeometry(60, 128), new THREE.MeshStandardMaterial({ map: fieldTexture(home, away), roughness: 0.95 })); field.rotation.x = -Math.PI / 2; field.receiveShadow = true; group.add(field);
   const apron = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), new THREE.MeshStandardMaterial({ color: "#47704a", roughness: 1 })); apron.rotation.x = -Math.PI / 2; apron.position.y = -0.06; apron.receiveShadow = true; group.add(apron);
-  put("bowl", 0, 0, 0, {}, false); const near = put("post", 0, 60, 0); put("post", 0, -60, Math.PI, { post_pad: std(away.main, 0.6) });
+  put("bowl", 0, 0, 0, {}, false); const near = put("post", 0, 60, 0); const far = put("post", 0, -60, Math.PI, { post_pad: std(away.main, 0.6) });
   const theirs = { side_club: std(away.main, 0.6) };
   put("side", -35, 0, 0); put("side", 35, 0, Math.PI, theirs);
   for (const x of [0, 120]) for (const y of [0, WIDTH]) for (const px of [x, x ? 110 : 10]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.9, 0.22), new THREE.MeshStandardMaterial({ color: "#f07b22" })); at(px, y, 0.45, p.position); p.castShadow = true; group.add(p); }
@@ -132,7 +134,7 @@ export function stadium(home, away) {
     for (const [club, x, n] of [[home, 0, a], [away, 704, b]]) { g.fillStyle = club.main; g.fillRect(x + 14, 14, 292, 276); g.fillStyle = club.trim; g.font = `900 70px ${DISPLAY}`; g.fillText(club.tag, x + 160, 62); g.font = `900 180px ${DISPLAY}`; g.fillText(n, x + 160, 196); }
     g.fillStyle = "#ffcf5a"; g.font = `900 128px ${DISPLAY}`; g.fillText(clock, 512, 188, 360); g.fillStyle = "#e9ecee"; g.font = `800 58px ${DISPLAY}`; g.fillText(quarter, 512, 74); tex.needsUpdate = true;
   };
-  return { group, near, score, thin() { group.traverse((o) => { if (o.isInstancedMesh && o.count > 60) o.count >>= 1; }); }, joy: (time, much) => { crowdTime.value = time; crowdJoy.value = much; }, dispose() { group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); for (const m of [o.material].flat()) if (m) { m.map?.dispose(); m.dispose(); } }); } };
+  return { group, near, far, score, thin() { group.traverse((o) => { if (o.isInstancedMesh && o.count > 60) o.count >>= 1; }); }, joy: (time, much) => { crowdTime.value = time; crowdJoy.value = much; }, dispose() { group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); for (const m of [o.material].flat()) if (m) { m.map?.dispose(); m.dispose(); } }); } };
 }
 
 /** Late afternoon: a sky that brightens toward the sun, thin clouds, and hills past the open end. */

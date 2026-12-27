@@ -4,10 +4,10 @@ import { Stage, THROW_KEYS } from "./scene.js";
 import { loadPlayer } from "./figures.js";
 import { loadStadium } from "./stadium.js";
 import { Hud, $, fillKeys } from "./hud.js";
-import { CLUBS, roster } from "./clubs.js";
+import { CLUBS, roster, passes } from "./clubs.js";
 import * as sound from "./sound.js";
 
-const STEP = 1 / 60, SAVE = "gridiron-blood-save-3", PREFS = "gridiron-blood-prefs";
+const STEP = 1 / 60, SAVE = "gridiron-blood-save-4", PREFS = "gridiron-blood-prefs";
 const store = { get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } } };
 const fail = (e) => { console.error(e); $("fail").hidden = false; $("fail").textContent = "The game couldn't start: " + (e?.message ?? e); };
 
@@ -28,14 +28,15 @@ function readInput() {
     const b = pad.buttons.map((q) => q.pressed || q.value > 0.4), hit = (i) => b[i] && !padWas[i];
     if (b[0]) bits |= Button.Action; if (b[1]) bits |= Button.Trick; if (b[7]) bits |= Button.Sprint; if (b[6]) bits |= Button.Lob;
     for (const [i, t] of PAD_THROW) if (b[i]) bits |= t;
-    if (hud.open) { if (hit(14)) hud.move(-1, 0); if (hit(15)) hud.move(1, 0); if (hit(12)) hud.move(0, -1); if (hit(13)) hud.move(0, 1); if (hit(0)) { hud.choose(); hold = true; } }
+    if (hud.open) { if (hit(4)) hud.turn(-1); if (hit(5)) hud.turn(1); if (hit(14)) hud.move(-1, 0); if (hit(15)) hud.move(1, 0); if (hit(12)) hud.move(0, -1); if (hit(13)) hud.move(0, 1); if (hit(0)) { hud.choose(); hold = true; } }
     if (hit(9)) togglePause(); padWas = b;
   }
   bits |= tapped; tapped = 0;
   // The press that picked a play shouldn't also snap the ball.
   if (hold) { if (bits & Button.Action) bits &= ~Button.Action; else hold = false; }
   if (hud.open) { bits = 0; x = y = 0; }
-  return [bits, x, y];
+  // Up is always up the screen, so when the camera is turned around, so is the stick.
+  return [bits, x * stage.turn, y * stage.turn];
 }
 
 let sim, stage, hud, setup, mode = "menu", now, was, left = 0, seen = 0, speed = 1, hold = false, lastTime = 0, lastPhase = -1;
@@ -68,10 +69,12 @@ function finish() {
 function tick(input) {
   [was, now] = [now, was]; sim.tick(...input); sim.read(now);
   for (; seen < now[S.cueCount]; seen++) { const c = CUES[now[S.cues + (seen % 8)]]; if (seen >= now[S.cueCount] - 8) { sound.play(c); if (c === "score" || c === "big") stage.cheer = 1; } }
+  // The lines meet a moment after the snap.
+  if (now[S.phase] === Phase.Live && now[S.kind] === Kind.Scrimmage && now[S.t] >= 0.22 && was[S.t] < 0.22) sound.play("pads");
   const p = now[S.phase]; if (p === lastPhase) return; lastPhase = p;
   if (p === Phase.PlayCall || (p === Phase.PreSnap && now[S.kind] === Kind.Kickoff)) { stage.snapCamera(); was.set(now); store.set(SAVE, { setup, state: sim.save() }); }
   const mine = setup.human === now[S.poss], call = now[S.offCall];
-  stage.showRoutes(p === Phase.PreSnap && mine && now[S.kind] === Kind.Scrimmage && call > 5 && call < 13 ? sim.diagram(false, call) : null, now);
+  stage.showRoutes(p === Phase.PreSnap && mine && now[S.kind] === Kind.Scrimmage && passes(call) ? sim.diagram(false, call) : null, now);
   if (p === Phase.Final) setTimeout(finish, 900);
 }
 
@@ -94,7 +97,7 @@ addEventListener("keydown", (e) => {
   const k = e.code; if (k === "KeyP" || k === "Escape") { e.preventDefault(); if (!e.repeat) togglePause(); return; }
   if (mode !== "play" || e.metaKey || e.ctrlKey) return;
   if (k === "Space" || k.startsWith("Arrow") || k === "Enter") e.preventDefault();
-  if (hud.open) { const m = { ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0], ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1] }[k]; if (m) hud.move(...m); if ((k === "Space" || k === "Enter") && !e.repeat) { hud.choose(); hold = true; down.add(k); } if (k === "KeyT" && sim.timeout()) sound.wake(); return; }
+  if (hud.open) { const m = { ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0], ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1] }[k]; if (m) hud.move(...m); if ((k === "Space" || k === "Enter") && !e.repeat) { hud.choose(); hold = true; down.add(k); } if (!e.repeat && k === "KeyQ") hud.turn(-1); if (!e.repeat && (k === "KeyE" || k === "Tab")) { e.preventDefault(); hud.turn(1); } if (k === "KeyT" && sim.timeout()) sound.wake(); return; }
   if (!e.repeat) { tapped |= BITS[k] ?? 0; if (k === "KeyC") stage.high = !stage.high; if (k === "KeyT") sim.timeout(); if (k === "KeyF" && setup.human === NONE) speed = speed === 1 ? 4 : 1; if (k === "KeyM") toggleSound(); }
   down.add(k);
 });

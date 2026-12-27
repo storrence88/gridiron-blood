@@ -8,10 +8,12 @@ priv fn Game.pick(mut g: Game, from: [u64]) -> u64 {
     from[if k >= n { n - 1 } else { k }]
 }
 
-const RUNS: [u64; 5] = [0, 1, 2, 3, 4]
-const SHORT: [u64; 5] = [6, 7, 10, 11, 7]
-const LONG: [u64; 4] = [8, 9, 12, 9]
-const MIXED: [u64; 7] = [6, 7, 8, 9, 10, 11, 12]
+const RUNS: [u64; 14] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 0, 3, 6]
+const SHORT: [u64; 11] = [12, 13, 16, 17, 19, 20, 21, 23, 26, 27, 13]
+const LONG: [u64; 7] = [14, 15, 18, 21, 22, 24, 25]
+const MIXED: [u64; 16] = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+const COVERS: [u64; 10] = [0, 0, 1, 1, 2, 2, 7, 7, 8, 12]
+const BLITZES: [u64; 5] = [3, 4, 9, 10, 11]
 
 pub fn Game.lead_of(g: Game, side: u64) -> i32 { g.score[side] - g.score[other(side)] }
 
@@ -43,7 +45,7 @@ pub fn Game.call_offense(mut g: Game) -> u64 {
             return if yards <= 38.0 { CALL_KICK } else { CALL_PUNT }
         }
     }
-    if togo < 1.2 && g.chance(0.35) { return 5 }
+    if togo < 1.2 && g.chance(0.35) { return CALL_SNEAK }
     let p: f64 = 0.54
     if g.down == 3 && togo > 5.0 { p = 0.88 }
     if g.down >= 3 && togo < 2.5 { p = 0.35 }
@@ -61,13 +63,17 @@ pub fn Game.call_defense(mut g: Game) -> u64 {
     let togo = g.to_go()
     if (togo < 2.0 || g.to_goal() < 4.0) && g.chance(0.6) { return 5 }
     if (togo > 14.0 || (g.half_ending() && g.clock < 25.0 && g.to_goal() > 35.0)) && g.chance(0.5) { return 6 }
-    let r = g.rand()
-    if r < 0.27 { 0 } else if r < 0.53 { 1 } else if r < 0.76 { 2 } else if r < 0.88 { 3 } else { 4 }
+    // Send more on passing downs, and against a backed-up offense.
+    let heat: f64 = if g.down == 3 && togo > 4.0 { 0.38 } else { 0.24 }
+    if g.chance(heat) { g.pick(BLITZES) } else { g.pick(COVERS) }
 }
 
 /// The computer quarterback looks over his receivers and throws, runs or bails out.
 pub fn Game.read_field(mut g: Game) {
-    if g.t < 1.2 { return }
+    let play = g.play()
+    // Some plays are drawn up for one man, and the ball has to come out on time.
+    let favorite: u64 = if play.routes[0] == .Screen { 1 } else if play.routes[3] == .Bubble { 4 } else { NONE }
+    if g.t < (if favorite == 4 { 0.55 } else { 1.2 }) { return }
     let q = g.men[g.poss * 11]
     let d = dir(g.poss)
     let foes = other(g.poss) * 11
@@ -104,6 +110,7 @@ pub fn Game.read_field(mut g: Game) {
         let far = gap(q.x, q.y, p.x, p.y)
         let worth = std.f64.min(open, 5.0) + clamp(depth, -4.0, 14.0) * 0.08 - std.f64.max(far - 17.0, 0.0) * 0.13
         let enough: f64 = if g.down >= 3 && depth < g.to_go() - 0.5 { -0.9 } else { 0.0 }
+        if s == favorite { worth += 1.9 }
         if worth + enough > top {
             top = worth + enough
             best = i

@@ -13,6 +13,11 @@ pub enum Route {
     Drag
     Dig
     Screen
+    Hitch
+    Wheel
+    Bubble
+    Cross
+    Comeback
 }
 
 @derive(Copy, Eq)
@@ -21,6 +26,9 @@ pub enum Form {
     Shotgun
     Heavy
     Trips
+    Empty
+    Pistol
+    Jet
 }
 
 @derive(Copy, Eq)
@@ -31,6 +39,12 @@ pub enum Style {
     Pass
     PlayAction
     Kneel
+    /// A fake, then the quarterback rolls out toward `lane`.
+    Boot
+    /// The quarterback hands off, or keeps it and goes the other way.
+    Keeper
+    /// The quarterback runs wide with a back alongside to pitch to.
+    Pitch
 }
 
 /// Routes are for the halfback, left end, right end, slot man and tight end.
@@ -41,28 +55,54 @@ pub struct Play {
     /// Where a run aims, in yards right of the ball.
     pub lane: f64
     pub routes: [Route; 5]
+    /// The slot that runs with it.
+    pub runner: u64
+    /// A lineman who pulls and leads the way, or `NONE`.
+    pub pull: u64
 }
 
-pub const PLAYS: [Play; 14] = [
-    Play { form: .Single, style: .Handoff, lane: 0.9, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Single, style: .Handoff, lane: 6.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Heavy, style: .Handoff, lane: -6.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Heavy, style: .Handoff, lane: 3.2, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Shotgun, style: .Draw, lane: -1.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Single, style: .Sneak, lane: 0.6, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
-    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Flat, .Slant, .Slant, .Slant, .Drag] },
-    Play { form: .Single, style: .Pass, lane: 0.0, routes: [.Flat, .Curl, .Curl, .Out, .Drag] },
-    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Flat, .Go, .Go, .Post, .Curl] },
-    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Stay, .Post, .Dig, .Drag, .Corner] },
-    Play { form: .Heavy, style: .PlayAction, lane: 3.2, routes: [.Stay, .Post, .Go, .Flat, .Drag] },
-    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Screen, .Go, .Go, .Out, .Stay] },
-    Play { form: .Trips, style: .Pass, lane: 0.0, routes: [.Stay, .Dig, .Go, .Corner, .Flat] },
-    Play { form: .Heavy, style: .Kneel, lane: 0.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay] },
+pub fn Play.passing(p: Play) -> bool { p.style == .Pass || p.style == .PlayAction || p.style == .Boot }
+
+pub fn Play.fakes(p: Play) -> bool { p.style == .PlayAction || p.style == .Boot }
+
+pub const PLAYS: [Play; 29] = [
+    Play { form: .Single, style: .Handoff, lane: 0.9, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Handoff, lane: 6.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: NONE },
+    Play { form: .Heavy, style: .Handoff, lane: -6.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: 9 },
+    Play { form: .Heavy, style: .Handoff, lane: 3.2, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: 7 },
+    Play { form: .Shotgun, style: .Draw, lane: -1.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Sneak, lane: 0.6, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 0, pull: NONE },
+    Play { form: .Pistol, style: .Handoff, lane: -3.6, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: 9 },
+    Play { form: .Heavy, style: .Handoff, lane: -1.3, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Handoff, lane: 9.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: NONE },
+    Play { form: .Jet, style: .Handoff, lane: 7.5, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 4, pull: NONE },
+    Play { form: .Pistol, style: .Keeper, lane: -1.6, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: NONE },
+    Play { form: .Pistol, style: .Pitch, lane: 7.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 1, pull: NONE },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Flat, .Slant, .Slant, .Slant, .Drag], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Pass, lane: 0.0, routes: [.Flat, .Curl, .Curl, .Out, .Drag], runner: 1, pull: NONE },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Flat, .Go, .Go, .Post, .Curl], runner: 1, pull: NONE },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Stay, .Post, .Dig, .Drag, .Corner], runner: 1, pull: NONE },
+    Play { form: .Heavy, style: .PlayAction, lane: 3.2, routes: [.Stay, .Post, .Go, .Flat, .Drag], runner: 1, pull: NONE },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Screen, .Go, .Go, .Out, .Stay], runner: 1, pull: NONE },
+    Play { form: .Trips, style: .Pass, lane: 0.0, routes: [.Stay, .Dig, .Go, .Corner, .Flat], runner: 1, pull: NONE },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Flat, .Post, .Curl, .Cross, .Cross], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Pass, lane: 0.0, routes: [.Stay, .Hitch, .Hitch, .Out, .Hitch], runner: 1, pull: NONE },
+    Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Stay, .Hitch, .Hitch, .Corner, .Corner], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Pass, lane: 0.0, routes: [.Wheel, .Post, .Curl, .Drag, .Dig], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Boot, lane: 8.0, routes: [.Stay, .Post, .Comeback, .Cross, .Flat], runner: 1, pull: NONE },
+    Play { form: .Pistol, style: .PlayAction, lane: -1.0, routes: [.Stay, .Go, .Post, .Go, .Cross], runner: 1, pull: NONE },
+    Play { form: .Trips, style: .Pass, lane: 0.0, routes: [.Stay, .Post, .Dig, .Drag, .Out], runner: 1, pull: NONE },
+    Play { form: .Trips, style: .Pass, lane: 0.0, routes: [.Stay, .Go, .Stay, .Bubble, .Stay], runner: 1, pull: NONE },
+    Play { form: .Empty, style: .Pass, lane: 0.0, routes: [.Slant, .Go, .Curl, .Cross, .Drag], runner: 1, pull: NONE },
+    Play { form: .Heavy, style: .Kneel, lane: 0.0, routes: [.Stay, .Stay, .Stay, .Stay, .Stay], runner: 0, pull: NONE },
 ]
 
-pub const CALL_KNEEL: u64 = 13
-pub const CALL_PUNT: u64 = 14
-pub const CALL_KICK: u64 = 15
+pub const PLAY_COUNT: u64 = 29
+pub const CALL_SNEAK: u64 = 5
+pub const FIRST_PASS: u64 = 12
+pub const CALL_KNEEL: u64 = 28
+pub const CALL_PUNT: u64 = 29
+pub const CALL_KICK: u64 = 30
 
 @derive(Copy, Eq)
 pub enum Shell {
@@ -73,9 +113,25 @@ pub enum Shell {
     ZoneBlitz
     GoalLine
     Prevent
+    /// Four deep, three under.
+    Quarters
+    /// Man to man under two deep safeties.
+    TwoMan
+    /// Six rush and nobody is left deep.
+    AllOut
+    /// The right corner rushes off the edge.
+    CornerFire
+    /// A safety rushes through the middle.
+    SafetyFire
+    /// Three rush and eight drop.
+    DropEight
 }
 
-pub const SHELLS: [Shell; 7] = [.CoverTwo, .CoverThree, .ManFree, .ManBlitz, .ZoneBlitz, .GoalLine, .Prevent]
+pub const SHELLS: [Shell; 13] = [
+    .CoverTwo, .CoverThree, .ManFree, .ManBlitz, .ZoneBlitz, .GoalLine, .Prevent,
+    .Quarters, .TwoMan, .AllOut, .CornerFire, .SafetyFire, .DropEight,
+]
+pub const SHELL_COUNT: u64 = 13
 
 // Offense slots: 0 quarterback, 1 halfback, 2 left end, 3 right end, 4 slot man
 // (fullback in Heavy), 5 tight end, 6 to 10 the line from left to right.
@@ -119,19 +175,24 @@ pub fn offense_spot(form: Form, slot: u64) -> Spot {
     match slot {
         0 => match form {
             .Single | .Heavy => Spot { back: 1.5, right: 0.0 }
-            .Shotgun | .Trips => Spot { back: 5.2, right: 0.0 }
+            .Shotgun | .Trips | .Empty => Spot { back: 5.2, right: 0.0 }
+            .Pistol | .Jet => Spot { back: 3.8, right: 0.0 }
         }
         1 => match form {
             .Single => Spot { back: 6.6, right: 0.0 }
             .Heavy => Spot { back: 7.4, right: 0.0 }
             .Shotgun => Spot { back: 5.4, right: 2.0 }
             .Trips => Spot { back: 5.4, right: -2.0 }
+            .Empty => Spot { back: 1.6, right: 11.5 }
+            .Pistol => Spot { back: 7.0, right: 0.0 }
+            .Jet => Spot { back: 4.2, right: 2.2 }
         }
         2 => Spot { back: 0.8, right: -18.0 }
         3 => Spot { back: 0.8, right: 18.0 }
         4 => match form {
-            .Single | .Shotgun => Spot { back: 1.6, right: -10.0 }
+            .Single | .Shotgun | .Empty | .Pistol => Spot { back: 1.6, right: -10.0 }
             .Heavy => Spot { back: 4.4, right: 0.0 }
+            .Jet => Spot { back: 1.3, right: -5.6 }
             .Trips => Spot { back: 1.6, right: 12.5 }
         }
         5 => match form {
@@ -149,6 +210,7 @@ pub fn offense_spot(form: Form, slot: u64) -> Spot {
 pub fn defense_spot(shell: Shell, slot: u64) -> Spot {
     let tight = shell == .GoalLine
     let soft = shell == .Prevent
+    let two_deep = shell == .CoverTwo || shell == .TwoMan || shell == .Quarters
     match slot {
         0 => Spot { back: -1.0, right: -4.6 }
         1 => Spot { back: -1.0, right: -1.2 }
@@ -160,13 +222,15 @@ pub fn defense_spot(shell: Shell, slot: u64) -> Spot {
         7 => Spot { back: if tight { -3.0 } else if soft { -11.0 } else { -6.0 }, right: -17.5 }
         8 => Spot { back: if tight { -3.0 } else if soft { -11.0 } else { -6.0 }, right: 17.5 }
         9 => match shell {
-            .CoverTwo => Spot { back: -13.0, right: -10.0 }
+            _ if two_deep => Spot { back: -13.0, right: -10.0 }
+            .AllOut => Spot { back: -6.0, right: 3.5 }
             .GoalLine => Spot { back: -5.0, right: -3.0 }
             .Prevent => Spot { back: -21.0, right: -9.0 }
             _ => Spot { back: -13.5, right: 0.0 }
         }
         _ => match shell {
-            .CoverTwo => Spot { back: -13.0, right: 10.0 }
+            _ if two_deep => Spot { back: -13.0, right: 10.0 }
+            .SafetyFire => Spot { back: -4.6, right: -2.6 }
             .GoalLine => Spot { back: -4.0, right: 6.5 }
             .Prevent => Spot { back: -21.0, right: 9.0 }
             _ => Spot { back: -7.0, right: -9.0 }
@@ -196,6 +260,11 @@ pub fn legs(r: Route) -> Legs {
         .Flat => Legs { up1: -1.0, in1: -4.0, up2: 2.5, in2: -14.0, settle: false }
         .Drag => Legs { up1: 3.0, in1: 1.0, up2: 5.5, in2: 26.0, settle: false }
         .Dig => Legs { up1: 11.5, in1: 0.0, up2: 12.0, in2: 22.0, settle: false }
+        .Hitch => Legs { up1: 5.5, in1: 0.0, up2: 4.6, in2: 0.6, settle: true }
+        .Wheel => Legs { up1: -0.5, in1: -9.0, up2: 40.0, in2: -14.5, settle: false }
+        .Bubble => Legs { up1: -2.0, in1: -2.0, up2: -1.6, in2: -4.5, settle: true }
+        .Cross => Legs { up1: 5.0, in1: 1.5, up2: 8.5, in2: 26.0, settle: false }
+        .Comeback => Legs { up1: 13.5, in1: 0.0, up2: 11.0, in2: -3.5, settle: true }
         .Screen => Legs { up1: -4.0, in1: 1.0, up2: -3.5, in2: -7.0, settle: true }
     }
 }

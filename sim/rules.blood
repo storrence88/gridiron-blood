@@ -8,7 +8,8 @@ pub fn new_game(seed: u64, human: u64, level: u64, minutes: f64, home: u64, away
     let man = Man {
         x: 60.0, y: MID, vx: 0.0, vy: 0.0, face: 0.0, top: 8.0, power: 0.5, skill: 0.5,
         ax: 60.0, ay: MID, bx: 0.0, by: 0.0, leg: 0, settle: false, job: .Idle, who: NONE,
-        lock: NONE, free: 0.0, cool: 0.0, down: 0.0, burst: 0.0, diving: false
+        lock: NONE, free: 0.0, cool: 0.0, down: 0.0, burst: 0.0, diving: false,
+        bout: 0.0, drive: 0.0, surge: 0.0, way: 1.0, help: NONE, feat: 0, feat_t: 0.0
     }
     let zero = Tally { rush: 0, pass: 0, attempts: 0, completions: 0, firsts: 0, turnovers: 0, sacks: 0, flags: 0, carries: 0, plays: 0 }
     let g = Game {
@@ -18,7 +19,7 @@ pub fn new_game(seed: u64, human: u64, level: u64, minutes: f64, home: u64, away
         men: [man; 22], tally: [zero; 2], score: [0, 0], timeouts: [3, 3], club: [home % 8, away % 8],
         human, controlled: NONE, level, poss: 0, opened: 0, quarter: 1, quarter_len: minutes * 60.0,
         clock: minutes * 60.0, running: false, play_clock: 30.0, down: 1, los: 45.0, first: 55.0, spot_y: MID,
-        trying: false, off_call: 0, def_call: 0, off_ready: false, def_ready: false, t: 0.0, flow_t: 0.0,
+        trying: false, off_call: 0, def_call: 0, keep: false, off_ready: false, def_ready: false, t: 0.0, flow_t: 0.0,
         snap_delay: 2.0, thrown: false, catch_x: 0.0, caught: false, foul_side: 0, foul_spot: 0.0,
         foul_accepted: false, gain: 0, star: NONE, scorer: NONE, was_first: false, meter_stage: 0, meter: 0.0,
         kick_power: 0.0, kick_drift: 0.0, aim: 0.0, stick_x: 0.0, stick_y: 0.0, buttons: 0, pressed: 0,
@@ -42,6 +43,7 @@ pub fn Game.huddle(mut g: Game) {
     g.def_ready = false
     g.caught = false
     g.thrown = false
+    g.keep = false
     g.star = NONE
     g.play_clock = 30.0
     g.flow = .Pocket
@@ -75,7 +77,7 @@ pub fn Game.call(mut g: Game, side: u64, play: u64) {
         g.off_call = if play > CALL_KICK { 0 } else { play }
         g.off_ready = true
     } else {
-        g.def_call = play % 7
+        g.def_call = play % SHELL_COUNT
         g.def_ready = true
     }
     if !(g.off_ready && g.def_ready) { return }
@@ -171,10 +173,13 @@ priv fn Game.pre_snap(mut g: Game) {
         g.men[i] = m
     }
     if g.kind != .Scrimmage {
-        if g.auto(g.poss) {
-            if g.t > g.snap_delay {
+        let k = g.men[g.poss * 11]
+        if g.meter_stage == 3 {
+            if gap(k.x, k.y, k.ax, k.ay) < 0.2 { g.snap() }
+        } else if g.auto(g.poss) {
+            if g.t > g.snap_delay && g.meter_stage < 3 {
                 g.auto_kick()
-                g.snap()
+                g.wind_up()
             }
         } else {
             g.work_meter()
@@ -188,6 +193,19 @@ priv fn Game.pre_snap(mut g: Game) {
     } else if g.play_clock <= 0.0 {
         g.dead_ball_foul(.DelayOfGame, g.poss)
     }
+}
+
+/// Sends the kicker at the ball. It goes when he gets there.
+priv fn Game.wind_up(mut g: Game) {
+    let d = dir(g.poss)
+    let k = g.poss * 11
+    g.meter_stage = 3
+    if g.kind == .Punt {
+        g.men[k].ax += d * 2.0
+        return
+    }
+    g.men[k].ax = g.los - d * (if g.kind == .FieldGoal { 7.5 } else { 0.5 })
+    g.men[k].ay = g.spot_y - d * 0.45
 }
 
 /// Three presses: start, set the power, set the accuracy.
@@ -210,7 +228,7 @@ priv fn Game.work_meter(mut g: Game) {
             g.meter -= TICK * (1.5 + g.level.to_f64() * 0.35)
             if g.hit(ACTION) || g.meter <= -1.0 {
                 g.kick_drift = clamp(g.meter, -1.0, 1.0)
-                g.snap()
+                g.wind_up()
             }
         }
         _ => {}
@@ -484,6 +502,42 @@ priv fn Game.play_call(mut g: Game) {
 priv fn Game.half_late(g: Game) -> bool { (g.quarter == 2 || g.quarter == 4) && g.clock < 100.0 }
 
 /// Advances the game by one sixtieth of a second.
+/// After the whistle: everyone slows down, gets up and walks back to his own side.
+/// After a score, teammates run to the man who scored.
+priv fn Game.unwind(mut g: Game) {
+    let d = dir(g.poss)
+    let party = g.outcome == .Touchdown && g.star != NONE
+    for i in 0..22 {
+        let m = g.men[i]
+        m.down = std.f64.max(m.down - TICK, 0.0)
+        let tx = m.x
+        let ty = m.y
+        let pace: f64 = 0.0
+        let friend = party && side_of(i) == side_of(g.star)
+        if g.t > 0.6 && m.down <= 0.0 && i != g.star {
+            if friend && gap(m.x, m.y, g.men[g.star].x, g.men[g.star].y) > 2.2 {
+                tx = g.men[g.star].x
+                ty = g.men[g.star].y
+                pace = 5.5
+            } else if !friend {
+                tx = clamp(g.end_x + (if side_of(i) == g.poss { -d } else { d }) * 7.0, 1.0, 119.0)
+                ty = m.y * 0.6 + g.end_y * 0.4
+                pace = 1.5
+            }
+        }
+        let far = std.f64.max(gap(m.x, m.y, tx, ty), 0.1)
+        if far < 1.0 { pace = 0.0 }
+        let ease: f64 = if pace > 0.0 { 0.05 } else { 0.07 }
+        m.vx += ((tx - m.x) / far * pace - m.vx) * ease
+        m.vy += ((ty - m.y) / far * pace - m.vy) * ease
+        m.x += m.vx * TICK
+        m.y += m.vy * TICK
+        if m.down <= 0.0 && std.f64.hypot(m.vx, m.vy) > 0.6 { m.face = std.f64.atan2(m.vy, m.vx) }
+        g.men[i] = m
+    }
+    g.spread(1.15)
+}
+
 pub fn Game.tick(mut g: Game, buttons: u32, stick_x: f64, stick_y: f64) {
     g.pressed = buttons & ~g.buttons
     g.buttons = buttons
@@ -512,13 +566,7 @@ pub fn Game.tick(mut g: Game, buttons: u32, stick_x: f64, stick_y: f64) {
         }
         .Live => g.live()
         .Dead => {
-            // Let everyone coast to a stop.
-            for i in 0..22 {
-                g.men[i].vx *= 0.94
-                g.men[i].vy *= 0.94
-                g.men[i].x += g.men[i].vx * TICK
-                g.men[i].y += g.men[i].vy * TICK
-            }
+            g.unwind()
             let wait: f64 = if g.outcome == .Touchdown { 3.6 } else { 2.4 }
             if g.t > wait || (g.t > 0.7 && g.hit(ACTION)) { g.settle() }
         }

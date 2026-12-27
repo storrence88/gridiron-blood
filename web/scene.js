@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { Figure, kit, strip } from "./figures.js";
 import { at, shape, sky, stadium } from "./stadium.js";
+import { passes } from "./clubs.js";
 import { S, HEAD, MAN, MID, WIDTH, NONE, OUTCOMES, Phase, Kind, Flow, Job } from "./sim.js";
 
 function badge(text, fill, ink) {
@@ -33,10 +34,12 @@ export class Stage {
     this.losLine = strip("#2d6cdf", 0.22, 0.02); this.firstLine = strip("#ffcf2e", 0.26, 0.025);
     const ring = (color, a, b) => { const m = new THREE.Mesh(new THREE.RingGeometry(a, b, 36), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.y = 0.04; scene.add(m); return m; };
     this.me = ring("#ffffff", 0.66, 0.9); this.spot = ring("#ffcf2e", 0.75, 1.05);
+    // A bright arrow over the person's man, so they never lose him in a crowd.
+    this.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.62, 4), new THREE.MeshBasicMaterial({ color: "#ffe23d", depthTest: false, transparent: true, toneMapped: false })); this.arrow.rotation.x = Math.PI; this.arrow.renderOrder = 8; scene.add(this.arrow);
     this.tags = THROW_KEYS.map(([key, slot]) => { const s = badge(key, "#fffdf4", "#14181d"); s.slot = slot; scene.add(s); return s; });
     this.routes = new THREE.Group(); scene.add(this.routes);
     this.aimLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 26), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.55, depthWrite: false })); this.aimLine.geometry.translate(0, 13, 0); this.aimLine.rotation.order = "YXZ"; scene.add(this.aimLine);
-    this.focus = new THREE.Vector3(); this.eye = new THREE.Vector3(0, 30, 40); this.look = new THREE.Vector3(); this.high = false; this.cheer = 0; this.time = 0;
+    this.focus = new THREE.Vector3(); this.eye = new THREE.Vector3(0, 30, 40); this.look = new THREE.Vector3(); this.high = false; this.turn = 1; this.cheer = 0; this.time = 0;
     this.p = new THREE.Vector3(); this.q = new THREE.Vector3();
   }
 
@@ -88,10 +91,11 @@ export class Stage {
     this.losLine.position.z = 60 - v[S.los]; this.firstLine.position.z = 60 - v[S.first];
     const c = v[S.controlled];
     this.me.visible = c !== NONE && human !== NONE && phase !== Phase.Dead && phase !== Phase.Final;
-    if (this.me.visible) { this.me.position.x = this.figures[c].root.position.x; this.me.position.z = this.figures[c].root.position.z; }
+    if (this.me.visible) { this.me.position.x = this.figures[c].root.position.x; this.me.position.z = this.figures[c].root.position.z; this.arrow.position.copy(this.me.position); this.arrow.position.y = 2.95 + Math.sin(this.time * 5) * 0.09; this.arrow.scale.setScalar(this.turn < 0 ? 1.25 : 0.9); }
+    this.arrow.visible = this.me.visible && !(human === poss && phase === Phase.PreSnap);
     this.spot.visible = live && holder === NONE && v[S.kind] !== Kind.FieldGoal && v[S.tx] > -4;
     if (this.spot.visible) { at(v[S.tx], v[S.ty], 0.05, this.spot.position); this.spot.scale.setScalar(1.1 + Math.sin(this.time * 12) * 0.15); }
-    const passing = v[S.offCall] > 5 && v[S.offCall] < 13, choosing = human === poss && v[S.kind] === Kind.Scrimmage && passing && (phase === Phase.PreSnap || (live && flow === Flow.Pocket));
+    const passing = passes(v[S.offCall]), choosing = human === poss && v[S.kind] === Kind.Scrimmage && passing && (phase === Phase.PreSnap || (live && flow === Flow.Pocket));
     for (const t of this.tags) {
       const i = poss * 11 + t.slot; t.visible = choosing && (phase === Phase.PreSnap ? true : v[HEAD + i * MAN + 7] === Job.Route);
       if (t.visible) { t.position.copy(this.figures[i].root.position); t.position.y = 3.5; }
@@ -105,7 +109,8 @@ export class Stage {
       this.aimLine.rotation.set(-Math.PI / 2, -(v[S.aim] + (fg ? Math.atan2(MID - v[S.spotY], 120 - x) : 0)), 0);
     }
     this.aimCamera(dt, v, live, flow, holder, human, poss);
-    this.sun.target.position.set(0, 0, this.focus.z); this.sun.position.set(-46, 62, this.focus.z + 34);
+    // The sun stays over the camera's shoulder, whichever way it looks.
+    this.sun.target.position.set(0, 0, this.focus.z); this.sun.position.set(-46 * this.turn, 62, this.focus.z + 34 * this.turn);
     this.cheer = Math.max(0, this.cheer - dt * 0.28);
     this.place.joy(this.time, Math.min(1, this.cheer * 1.6));
     const left = Math.max(0, Math.ceil(v[S.clock])); this.place.score(v[S.score0], v[S.score1], `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`, ["1ST", "2ND", "3RD", "4TH"][v[S.quarter] - 1] ?? "OT");
@@ -128,7 +133,11 @@ export class Stage {
       if (burst < 0 && !(f.burst < 0)) { f.play("dive", { hold: true }); f.lying = "rise"; }
       if (burst > 0 && !(f.burst > 0)) f.play("juke");
       f.burst = burst;
-      if (down && !f.wasDown && f.act?.name !== "dive") {
+      const feat = v[b + 9];
+      if (feat && feat !== f.feat && feat < 3) f.play((feat === 1 ? "swim" : "rip") + (f.aside > 0 ? "R" : "L"));
+      f.feat = feat;
+      if (down && !f.wasDown && feat === 3) { f.play("flattened", { hold: true }); f.lying = "situp"; }
+      else if (down && !f.wasDown && f.act?.name !== "dive") {
         const carried = i === this.carrier, front = carried && (f.pace < 2 || this.hitFrom(i, v) > 0.2);
         f.play(front ? "knocked" : carried ? "fall" : "tackle", { hold: true }); f.lying = front ? "situp" : "rise";
       }
@@ -147,28 +156,37 @@ export class Stage {
   /** Turns and poses one man. */
   act(i, dt, was, v, jumped) {
     const b = HEAD + i * MAN, f = this.figures[i], side = i < 11 ? 0 : 1, slot = i % 11, poss = v[S.poss], offense = side === poss, phase = v[S.phase], live = phase === Phase.Live, flow = v[S.flow], job = v[b + 7];
-    const vx = jumped ? 0 : (v[b] - was[b]) * 60, vy = jumped ? 0 : (v[b + 1] - was[b + 1]) * 60, speed = Math.hypot(vx, vy), up = poss ? Math.PI : 0, locked = v[b + 5] > 0 && live, holds = v[S.holder] === i;
+    const vx = jumped ? 0 : (v[b] - was[b]) * 60, vy = jumped ? 0 : (v[b + 1] - was[b + 1]) * 60, speed = Math.hypot(vx, vy), up = poss ? Math.PI : 0, foe = v[b + 5] - 1, reach = foe < 0 ? 9 : Math.hypot(v[HEAD + foe * MAN] - v[b], v[HEAD + foe * MAN + 1] - v[b + 1]), locked = live && reach < 1.9 && !(v[b + 4] > 0), holds = v[S.holder] === i;
+    const line = offense ? slot > 5 : slot < 4, fg = v[S.kind] === Kind.FieldGoal, holding = fg && offense && slot === 1 && phase !== Phase.Dead;
+    const guard = live && offense && job === Job.Block && (slot > 4 || slot === 1) && !locked && speed < 4.5 && ((flow === Flow.Pocket && passes(v[S.offCall]) && !fg && v[S.t] > 0.12) || fg);
     // He looks where he's going, unless his job says otherwise.
     let face = v[b + 2];
     const passer = live && holds && offense && slot === 0 && flow === Flow.Pocket;
     if (passer && (speed < 5.2 || vx * (poss ? -1 : 1) < -1)) face = up;
     else if (locked) {
-      let near = 3; for (let j = side ? 0 : 11, end = j + 11; j < end; j++) { const c = HEAD + j * MAN, d = Math.hypot(v[c] - v[b], v[c + 1] - v[b + 1]); if (v[c + 5] > 0 && d < near && d > 0.01) { near = d; face = Math.atan2(v[c + 1] - v[b + 1], v[c] - v[b]); } }
+      const c = HEAD + foe * MAN; face = Math.atan2(v[c + 1] - v[b + 1], v[c] - v[b]);
+      // The man being blocked keeps a shoulder turned toward the ball.
+      if (side !== poss) { let to = Math.atan2(v[S.by] - v[b + 1], v[S.bx] - v[b]) - face; to = Math.atan2(Math.sin(to), Math.cos(to)); face += Math.max(-0.4, Math.min(0.4, to * 0.4)); }
     } else if (live && !offense && (flow === Flow.Pocket || flow === Flow.Air) && (job === Job.Zone || job === Job.Man) && speed < 5 && v[S.t] < 5) face = Math.atan2(v[S.by] - v[b + 1], v[S.bx] - v[b]);
-    else if (live && offense && job === Job.Block && flow === Flow.Pocket && speed < 5) face = up;
+    else if (guard) { const w = foe >= 0 ? foe : this.rusher(i, v), c = HEAD + w * MAN; face = w < 0 ? up : Math.atan2(v[c + 1] - v[b + 1], v[c] - v[b]); if (Math.cos(face - up) < 0.3) face = up; }
+    else if (holding) face = Math.atan2(v[S.spotY] - v[b + 1], 0.001);
     let d = (-face - f.root.rotation.y) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2;
     if (!f.lying) f.root.rotation.y += jumped ? d : d * Math.min(1, dt * 10);
     const turn = -f.root.rotation.y, cos = Math.cos(turn), sin = Math.sin(turn); f.pace = speed;
     const scrim = v[S.kind] !== Kind.Kickoff, joyful = phase === Phase.Dead && this.joyful(v) === side;
     const near = Math.hypot(v[b] - v[S.tx], v[b + 1] - v[S.ty]) < 2.6;
     let stand = "idle";
-    if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" : slot > 5 ? "stance" : slot === 0 ? "await" : "ready") : slot < 4 ? "stance" : "ready";
+    if (holding) stand = "holder"; else if (guard) stand = "passset"; else
+if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" : slot > 5 ? "stance" : slot === 0 ? "await" : "ready") : slot < 4 ? "stance" : "ready";
     else if (live) stand = "ready"; else if (joyful && (i === v[S.star] || (slot + v[S.star]) % 3 !== 1)) stand = "celebrate";
     // How hard he's speeding up or cutting, as an angle to lean.
     const ax = jumped ? 0 : vx - (f.vx ?? vx), ay = jumped ? 0 : vy - (f.vy ?? vy); f.vx = vx; f.vy = vy;
     const bend = f.lying || locked || dt <= 0 ? 0 : 0.035 / Math.max(dt, 1 / 60), small = (q, most) => Math.max(-most, Math.min(most, q * bend));
+    // Linemen come out of their stance low.
+    const low = live && line && !guard && v[S.kind] === Kind.Scrimmage && !f.lying ? 0.42 * Math.max(0, 1 - v[S.t] / 0.7) : 0;
+    f.aside = vx * sin - vy * cos;
     f.update(dt, {
-      gain: small(ax * cos + ay * sin, 0.2), cut: small(ax * sin - ay * cos, 0.34),
+      guard, drive: v[b + 8], gain: small(ax * cos + ay * sin, 0.2) + (locked ? 0 : low), cut: small(ax * sin - ay * cos, 0.34),
       ahead: vx * cos + vy * sin, aside: vx * sin - vy * cos, stand, block: locked && !f.act, pocket: passer, tuck: holds && live && !passer,
       reach: live && (flow === Flow.Air || flow === Flow.Kicked) && near && v[S.bz] < 5.5 && v[S.bvz] < 0 && !f.act,
     });
@@ -186,6 +204,11 @@ export class Stage {
   placeBall(lerp, v, live, flow, holder) {
     const ball = this.ball, spin = this.spin; at(lerp(S.bx), lerp(S.by), Math.max(0.16, lerp(S.bz)), ball.position);
     const held = holder !== NONE && v[S.phase] >= Phase.Live;
+    if (v[S.phase] === Phase.PreSnap) {
+      // A field goal is already on the ground under the holder's hand, and a punter has the ball.
+      if (v[S.kind] === Kind.FieldGoal) at(v[S.los] - (v[S.poss] ? -7 : 7), v[S.spotY], 0.2, ball.position);
+      if (v[S.kind] === Kind.Punt) this.figures[v[S.poss] * 11].grip(true, ball.position);
+    }
     // Bigger in the air, so it's easy to follow.
     const size = spin.scale.x + ((held ? 1 : live ? 1.4 : 1.1) - spin.scale.x) * 0.15; spin.scale.setScalar(size);
     if (held) {
@@ -194,33 +217,54 @@ export class Stage {
     } else if (live) {
       ball.lookAt(this.p.copy(ball.position).add(this.q.set(v[S.bvy], v[S.bvz], -v[S.bvx])));
       if (flow === Flow.Air) spin.rotation.set(0, 0, this.time * 34); else spin.rotation.set(this.time * 13, 0, 0);
-    } else { ball.rotation.set(0, 0, 0); spin.rotation.set(0, 0, 0); }
+    } else { ball.rotation.set(v[S.phase] === Phase.PreSnap && (v[S.kind] === Kind.FieldGoal || v[S.kind] === Kind.Kickoff) ? Math.PI / 2 : 0, 0, 0); spin.rotation.set(0, 0, 0); }
   }
 
+  /** The nearest rusher nobody else has, for a blocker who is still waiting for one. */
+  rusher(i, v) {
+    const b = HEAD + i * MAN; let best = -1, near = 5;
+    for (let j = i < 11 ? 11 : 0, end = j + 11; j < end; j++) { const c = HEAD + j * MAN, d = Math.hypot(v[c] - v[b], (v[c + 1] - v[b + 1]) * 1.4); if (v[c + 7] === Job.Rush && !v[c + 5] && d < near) { near = d; best = j; } }
+    return best;
+  }
+
+  /** Stands behind the offense, whoever has the ball. On a kickoff or a punt it looks up the field from the person's end. */
   aimCamera(dt, v, live, flow, holder, human, poss) {
-    const kick = v[S.kind] !== Kind.Scrimmage, fg = v[S.kind] === Kind.FieldGoal, watching = human === NONE, defending = !watching && human !== poss;
-    let fx = v[S.bx], fy = v[S.by], back = 21, up = defending ? 12.5 : 11, ahead = defending ? 7 : 9;
+    const kind = v[S.kind], kick = kind !== Kind.Scrimmage, fg = kind === Kind.FieldGoal, phase = v[S.phase];
+    // It only changes ends between plays, never while one is going on.
+    if (phase < Phase.Live) { const turn = poss === 1 && (!kick || fg) ? -1 : 1; if (turn !== this.turn) { this.turn = turn; this.cut = true; } }
+    const turn = this.turn, defending = human !== NONE && human !== poss;
+    let fx = v[S.bx], fy = v[S.by], back = 21, up = 11, ahead = 9;
     let sway = 0.82;
     // Before the snap and in the pocket, stay central and back enough to see every receiver.
     if (!kick && (!live || flow === Flow.Pocket)) { sway = 0.42; back += 5; up += 1.4; }
     if (!live && !kick) { fx = v[S.los]; fy = v[S.spotY]; }
     if (live && flow === Flow.Run) { back = 13.5; up = 7.8; ahead = 7; }
-    if (live && flow === Flow.Air) { fx += 3; back += 2; up += 2; }
+    if (live && flow === Flow.Air) { fx += 3 * turn; back += 2; up += 2; }
+    // On defense, a little higher and wider, so the person can see their man behind the line.
+    if (defending && !kick) { up += 2; back += 2; ahead += 2; }
     if (kick && !fg && live && flow === Flow.Kicked) { back = 22; up = 15; ahead = 4; }
     if (kick && !live && !fg) { back = 14; up = 7; ahead = 14; }
-    if (fg) { back = 15; up = 7.5; ahead = 22; if (poss === 1) { fx = v[S.los]; back = 26; up = 14; ahead = 6; } else fx = Math.min(fx, 104); }
+    if (fg) { back = live ? 16 : 21; up = live ? 7.5 : 9; ahead = 22; }
     // When the ball is coming at the camera, back off and look nearer, so he doesn't run out of the picture.
-    const running = (live && flow === Flow.Run) || v[S.phase] === Phase.Dead;
-    if (running && !fg && (holder === NONE ? poss : holder > 10 ? 1 : 0) === 1) { back = 18; up = 11; ahead = 1; if (v[S.phase] === Phase.Dead) fx = v[S.bx]; }
+    const running = (live && flow === Flow.Run) || phase === Phase.Dead, side = holder === NONE ? poss : holder > 10 ? 1 : 0;
+    if (running && !fg && (side ? -1 : 1) !== turn) { back = 18; up = 11; ahead = 1; }
+    if (phase === Phase.Dead) fx = v[S.bx];
+    if (fg) fx = turn > 0 ? Math.min(fx, 100) : Math.max(fx, 20);
+    // Keep the person's man in the picture while he chases the play.
+    const me = v[S.controlled];
+    if (live && defending && me !== NONE && !fg && flow !== Flow.Kicked) {
+      const b = HEAD + me * MAN, dx = Math.max(-9, Math.min(9, v[b] - fx)), dy = Math.max(-12, Math.min(12, v[b + 1] - fy));
+      fx += dx * 0.3; fy += dy * 0.35; back += Math.min(5, Math.hypot(dx, dy) * 0.4); up += Math.min(2.5, Math.hypot(dx, dy) * 0.2);
+    }
     if (this.high) { up *= 2.1; back *= 1.25; ahead -= 3; }
     if (this.camera.aspect < 1) { back *= 1.25; up *= 1.2; }
     const cut = this.cut; this.cut = false;
     this.focus.lerp(at(fx, MID + (fy - MID) * sway, 0, this.p), cut ? 1 : 1 - Math.exp(-dt * (live ? 5 : 3)));
-    this.q.copy(this.focus); this.q.y = up; this.q.z = Math.min(this.q.z + back, 75); this.q.x *= 0.92;
+    this.q.copy(this.focus); this.q.y = up; this.q.z = Math.max(-75, Math.min(75, this.q.z + back * turn)); this.q.x *= 0.92;
     this.eye.lerp(this.q, cut ? 1 : 1 - Math.exp(-dt * 6));
-    this.look.copy(this.focus); this.look.y = fg && live ? Math.min(v[S.bz] * 0.6, 6) : 0.8; this.look.z -= ahead;
+    this.look.copy(this.focus); this.look.y = fg && live ? Math.min(v[S.bz] * 0.6, 6) : 0.8; this.look.z -= ahead * turn;
     this.camera.position.copy(this.eye); this.camera.lookAt(this.look);
-    this.place.near.visible = this.eye.z < 59;
+    this.place.near.visible = this.eye.z < 59; this.place.far.visible = this.eye.z > -59;
   }
 
   /** Draws fewer pixels on a computer that can't keep up, and never goes back and forth about it. */
@@ -234,11 +278,11 @@ export class Stage {
 
   /** A slow circle around midfield, behind the menu. */
   orbit(dt, v) {
-    this.time += dt; const a = this.time * 0.06 + 0.7; this.place.near.visible = true;
+    this.time += dt; const a = this.time * 0.06 + 0.7; this.place.near.visible = this.place.far.visible = true;
     this.focus.set(0, 0, 0); this.eye.set(Math.sin(a) * 30, 12, Math.cos(a) * 44);
     this.camera.position.copy(this.eye); this.camera.lookAt(0, 2, 0);
     this.sun.target.position.set(0, 0, 0); this.sun.position.set(-46, 62, 34);
-    for (const o of [this.me, this.spot, this.aimLine, this.losLine, this.firstLine, ...this.tags]) o.visible = false;
+    for (const o of [this.me, this.arrow, this.spot, this.aimLine, this.losLine, this.firstLine, ...this.tags]) o.visible = false;
     this.renderer.render(this.scene, this.camera);
   }
 }

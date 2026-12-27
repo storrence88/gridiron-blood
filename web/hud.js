@@ -1,12 +1,16 @@
 // Everything drawn over the field: the score, the call sheet, messages and stats.
 import { S, Phase, Kind, Flow, Job, NONE, OUTCOMES, FOULS, stats } from "./sim.js";
-import { CLUBS, OFFENSE, DEFENSE } from "./clubs.js";
+import { CLUBS, OFFENSE, DEFENSE, KNEEL, PUNT, KICK, passes } from "./clubs.js";
 
 export const $ = (id) => document.getElementById(id);
 const ORD = ["", "1st", "2nd", "3rd", "4th", "OT"];
+/** The sections of the call sheet, for each side of the ball. */
+const TABS = { offense: [["run", "Runs"], ["pass", "Passes"], ["special", "Kicks and kneel"]], defense: [["zone", "Zone"], ["man", "Man to man"], ["blitz", "Blitz"]] };
 export const KEYS = [
   ["Everywhere", [["WASD", "or arrow keys: move"], ["Shift", "sprint"], ["T", "timeout"], ["C", "camera height"], ["P", "pause"], ["M", "sound"]]],
   ["With the ball", [["Space", "snap, then dive"], ["1–5", "throw to that man"], ["Q", "hold for a lob"], ["X", "throw it away"], ["E", "juke"]]],
+  ["Calling a play", [["WASD", "or arrows: pick"], ["Q E", "runs, passes, kicks"], ["Space", "call it"]]],
+  ["Option runs", [["E", "keep it, or pitch it"]]],
   ["On defense", [["E", "switch to the nearest man"], ["Space", "dive, or fight off a block"]]],
   ["Kicking", [["A D", "aim"], ["Space", "start, then set power, then accuracy"]]],
   ["Gamepad", [["A", "snap, dive"], ["RT", "sprint"], ["B", "juke, switch"], ["X Y B RB LB", "throw to 1 to 5"], ["LT", "lob"]]],
@@ -29,7 +33,7 @@ export function downText(v) {
 }
 
 export class Hud {
-  constructor(sim) { this.sim = sim; this.cards = []; this.pick = 0; this.last = [6, 0]; this.text = {}; }
+  constructor(sim) { this.sim = sim; this.cards = []; this.pick = 0; this.last = [12, 0]; this.text = {}; }
 
   begin(setup, rosters) {
     this.setup = setup; this.rosters = rosters;
@@ -64,7 +68,8 @@ export class Hud {
     if (human === NONE) h = "F:Speed|P:Pause|C:Camera";
     else if (phase === Phase.PlayCall) h = "";
     else if (phase === Phase.PreSnap && v[S.kind] === Kind.Scrimmage) h = mine ? "Space:Snap" + (v[S.running] ? "|T:Timeout" : "") : "WASD:Move your man before the snap";
-    else if (phase === Phase.Live && mine && v[S.flow] === Flow.Pocket && v[S.offCall] > 5 && v[S.offCall] < 13) h = "1–5:Throw|Q:Hold for a lob|X:Throw it away|WASD:Move";
+    else if (phase === Phase.Live && mine && v[S.flow] === Flow.Pocket && passes(v[S.offCall])) h = "1–5:Throw|Q:Hold for a lob|X:Throw it away|WASD:Move";
+    else if (phase === Phase.Live && mine && v[S.flow] === Flow.Pocket && OFFENSE[v[S.offCall]].option) h = OFFENSE[v[S.offCall]].option === "keep" ? "E:Keep it|WASD:Then run" : "E:Pitch to the back|WASD:Run|Shift:Sprint";
     else if (phase === Phase.Live && v[S.holder] === v[S.controlled] && v[S.flow] === Flow.Run) h = "WASD:Run|Shift:Sprint|E:Juke|Space:Dive";
     else if (phase === Phase.Live && !mine && v[S.kind] !== Kind.FieldGoal && v[S.flow] !== Flow.Kicked) h = "WASD:Chase|Shift:Sprint|E:Switch|Space:Dive";
     else if (phase === Phase.Dead) h = "Space:Continue";
@@ -82,27 +87,41 @@ export class Hud {
 
   // --- the call sheet ---
   openSheet(v, mine) {
-    const list = mine ? OFFENSE : DEFENSE, box = $("cards"); this.mine = mine; box.className = mine ? "" : "d";
-    const order = mine ? [0, 1, 2, 3, 4, 5, 13, 14, 6, 7, 8, 9, 10, 11, 12, 15] : [0, 1, 2, 3, 4, 5, 6];
-    this.cards = order.map((play) => {
-      const p = list[play], b = el("button", undefined, "card " + (mine ? p.kind : "def")); b.type = "button"; b.play = play; b.note = p.note; b.tabIndex = -1;
-      b.append(el("b", play === 15 && v[S.trying] && mine ? "Extra point" : p.name)); const c = document.createElement("canvas"); c.width = 284; c.height = 200; b.append(c); this.draw(c, mine, play);
-      b.disabled = !!(mine && v[S.trying] && (play === 13 || play === 14)); b.onclick = () => this.choose(b); b.onpointerenter = () => this.select(this.cards.indexOf(b)); return b;
-    });
-    box.replaceChildren(...this.cards); $("sheet").hidden = false;
+    this.mine = mine; this.trying = !!v[S.trying]; $("sheet").hidden = false; $("sheet").className = mine ? "" : "d";
     $("sheetTitle").textContent = mine ? "Your ball" : "Your defense";
     let want = this.last[mine ? 0 : 1]; const togoal = 110 - v[S.los];
-    if (mine) want = v[S.trying] ? 15 : v[S.down] === 4 ? (togoal <= 38 ? 15 : 14) : want > 12 ? 6 : want;
-    this.where = v[S.trying] ? "Two yards out for two, or kick for one" : `${downText(v)} at ${spotText(v[S.los], this.setup)}`;
-    this.select(this.cards.findIndex((c) => c.play === want));
+    if (mine) want = this.trying ? KICK : v[S.down] === 4 ? (togoal <= 38 ? KICK : PUNT) : want >= KNEEL ? 12 : want;
+    this.where = this.trying ? "Two yards out for two, or kick for one" : `${downText(v)} at ${spotText(v[S.los], this.setup)}`;
+    this.openTab((mine ? OFFENSE : DEFENSE)[want].kind, want);
   }
+  /** Shows one section of the call sheet, on a given play or its first one. */
+  openTab(kind, want) {
+    const list = this.mine ? OFFENSE : DEFENSE, tabs = this.mine ? TABS.offense : TABS.defense; this.tab = kind;
+    $("tabs").replaceChildren(...tabs.map(([k, name]) => { const b = el("button", name, "tab " + k + (k === kind ? " on" : "")); b.type = "button"; b.tabIndex = -1; b.onclick = () => this.openTab(k); return b; }));
+    this.cards = list.flatMap((p, play) => {
+      if (p.kind !== kind) return [];
+      const b = el("button", undefined, "card " + p.kind); b.type = "button"; b.play = play; b.note = p.note; b.tabIndex = -1;
+      b.append(el("b", play === KICK && this.trying ? "Extra point" : p.name)); const c = document.createElement("canvas"); c.width = 284; c.height = 200; b.append(c); this.draw(c, this.mine, play);
+      b.disabled = this.mine && this.trying && (play === KNEEL || play === PUNT); b.onclick = () => this.choose(b); b.onpointerenter = () => this.select(this.cards.indexOf(b)); return [b];
+    });
+    $("cards").replaceChildren(...this.cards);
+    const i = this.cards.findIndex((c) => c.play === want); this.pick = 0; this.select(i >= 0 ? i : this.cards.findIndex((c) => !c.disabled));
+  }
+  /** Turns to the next section, or the one before. */
+  turn(step) { const t = this.mine ? TABS.offense : TABS.defense, i = t.findIndex(([k]) => k === this.tab); this.openTab(t[(i + step + t.length) % t.length][0]); }
   get open() { return !$("sheet").hidden; }
   select(i) {
     const n = this.cards.length; i = (i + n) % n; if (this.cards[i].disabled) return;
     this.pick = i; this.cards.forEach((c, k) => c.classList.toggle("on", k === i)); $("sheetNote").textContent = `${this.where}. ${this.cards[i].note}.`;
     this.cards[i].scrollIntoView({ block: "nearest" });
   }
-  move(dx, dy) { const w = getComputedStyle($("cards")).gridTemplateColumns.split(" ").length, i = this.pick + dx + dy * w; if (dy && (i < 0 || i >= this.cards.length)) return; let k = i; if (this.cards[(k + this.cards.length) % this.cards.length].disabled) k += dx || 1; this.select(k); }
+  move(dx, dy) {
+    const w = getComputedStyle($("cards")).gridTemplateColumns.split(" ").length, n = this.cards.length; let i = this.pick + dx + dy * w;
+    // Off either end is the next section. Down from a full row reaches a short last one.
+    if (dx && (i < 0 || i >= n)) return this.turn(dx);
+    if (dy > 0 && i >= n && Math.floor(this.pick / w) < Math.floor((n - 1) / w)) i = n - 1;
+    if (i >= 0 && i < n && !this.cards[i].disabled) this.select(i);
+  }
   choose(card = this.cards[this.pick]) { if (!card || card.disabled || !this.open) return; this.last[this.mine ? 0 : 1] = card.play; $("sheet").hidden = true; this.onCall?.(card.play); }
 
   draw(c, offense, play) {
@@ -110,9 +129,9 @@ export class Hud {
     const deep = offense ? 21 : 27, k = Math.min(W / 46, H / (deep + 9)), X = (r) => W / 2 + r * (W / 47), Y = (u) => H - (offense ? 8.6 : 4) * k - u * k;
     g.strokeStyle = "#14181d22"; g.lineWidth = 2; for (let u = 0; u <= deep; u += 5) { g.beginPath(); g.moveTo(0, Y(u)); g.lineTo(W, Y(u)); g.stroke(); }
     g.strokeStyle = "#14181d"; g.lineWidth = 3; g.beginPath(); g.moveTo(0, Y(0)); g.lineTo(W, Y(0)); g.stroke();
-    const kick = offense && play > 13; if (kick) {
+    const kick = offense && play > KNEEL; if (kick) {
       g.lineWidth = 7; g.strokeStyle = "#14181d"; const m = W / 2;
-      if (play === 15) { g.beginPath(); g.moveTo(m, 172); g.lineTo(m, 112); g.moveTo(m - 46, 30); g.lineTo(m - 46, 112); g.lineTo(m + 46, 112); g.lineTo(m + 46, 30); g.stroke(); }
+      if (play === KICK) { g.beginPath(); g.moveTo(m, 172); g.lineTo(m, 112); g.moveTo(m - 46, 30); g.lineTo(m - 46, 112); g.lineTo(m + 46, 112); g.lineTo(m + 46, 30); g.stroke(); }
       else { g.setLineDash([12, 12]); g.beginPath(); g.moveTo(60, 160); g.quadraticCurveTo(130, -60, 226, 130); g.stroke(); g.setLineDash([]); g.beginPath(); g.ellipse(226, 134, 16, 10, 0.7, 0, 7); g.fillStyle = "#7b3f1d"; g.fill(); }
       return;
     }
@@ -124,7 +143,7 @@ export class Hud {
         g.strokeStyle = "#1f5fa8"; const ax = X(m.a[1]), ay = Y(m.a[0]); let bx = X(m.b[1]), by = Y(m.b[0]);
         if (by < 8) { const t = (ay - 8) / (ay - by); bx = ax + (bx - ax) * t; by = 8; }
         g.beginPath(); g.moveTo(x, y); g.lineTo(ax, ay); g.lineTo(bx, by); g.stroke(); arrow(ax, ay, bx, by);
-      } else if (offense && m.job === Job.Carry || (play === 5 && offense && m.job === Job.Quarterback)) {
+      } else if (offense && m.job === Job.Carry || ((play === 5 || OFFENSE[play].option === "pitch") && offense && m.job === Job.Quarterback)) {
         g.strokeStyle = "#a8451a"; const lx = X(d.lane), ly = Y(1), ex = X(d.lane * 1.12), ey = Y(8); g.beginPath(); g.moveTo(x, y); g.lineTo(lx, ly); g.lineTo(ex, ey); g.stroke(); arrow(lx, ly, ex, ey);
       } else if (!offense && m.job === Job.Rush) { g.strokeStyle = "#c22f1e"; g.beginPath(); g.moveTo(x, y); g.lineTo(x, Y(-2.6)); g.stroke(); arrow(x, y, x, Y(-2.6)); }
       else if (!offense && m.job === Job.Zone) { const zx = X(m.a[1]), zy = Math.max(13, Y(m.a[0])); g.fillStyle = m.a[0] > 14 ? "#1f5fa833" : "#e0a81d44"; g.beginPath(); g.ellipse(zx, zy, 34, 20, 0, 0, 7); g.fill(); g.strokeStyle = "#14181d55"; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(zx, zy); g.stroke(); g.lineWidth = 4.5; }

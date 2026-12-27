@@ -155,6 +155,19 @@ pub struct Man {
     /// Seconds left of a juke or a dive.
     pub burst: f64
     pub diving: bool
+    /// Seconds he has been locked up.
+    pub bout: f64
+    /// How fast he is driving the man he's locked with, or being driven if it's below zero.
+    pub drive: f64
+    /// Where the push is heading until the next surge.
+    pub surge: f64
+    /// Which way around the blocker he is working: 1 is toward +y, -1 toward -y.
+    pub way: f64
+    /// A man he is helping a teammate block.
+    pub help: u64
+    /// How the last block ended for him: 0 nothing, 1 swim, 2 rip, 3 flattened. It fades with `feat_t`.
+    pub feat: u64
+    pub feat_t: f64
 }
 
 @repr(C)
@@ -226,6 +239,8 @@ pub struct Game {
     pub trying: bool
     pub off_call: u64
     pub def_call: u64
+    /// Set when the quarterback keeps it instead of handing off.
+    pub keep: bool
     pub off_ready: bool
     pub def_ready: bool
     /// Seconds since the phase, and since the flow, last changed.

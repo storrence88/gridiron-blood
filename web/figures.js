@@ -99,7 +99,7 @@ const quat = (a, i, b, j, t) => { // Moves the turn at a[i] toward b[j] by t, th
 
 // How fast the ground passes under each gait, in yards a second.
 // Yards a second at which each gait's feet stay put on the grass. art/moves.py prints them.
-const GAITS = { walk: 1.41, jog: 2.67, run: 4.52, sprint: 8.04, backpedal: 2.9, shuffleL: 2.2, shuffleR: 2.2 };
+const GAITS = { walk: 1.41, jog: 2.67, run: 4.52, sprint: 8.04, backpedal: 2.9, shuffleL: 2.2, shuffleR: 2.2, passset: 1.0 };
 const FORWARD = ["walk", "jog", "run", "sprint"];
 const turned = new THREE.Quaternion(), aim = new THREE.Quaternion(), rest = new THREE.Quaternion();
 
@@ -113,7 +113,7 @@ export class Figure {
     this.tilt.add(this.mesh); this.mesh.bind(new THREE.Skeleton(bones, man.mesh.skeleton.boneInverses), man.mesh.bindMatrix);
     const n = bones.length; this.hips = new Float32Array(3); this.want = new Float32Array(n * 4); this.wantHips = new Float32Array(3);
     this.slip = Array.from({ length: n }, () => new THREE.Quaternion()); this.slipHips = new Float32Array(3); this.slipping = 0; this.push = new THREE.Vector2(); this.root.rotation.order = "YXZ";
-    this.phase = Math.random(); this.clock = Math.random() * 9; this.act = null; this.layers = { tuck: 0, pocket: 0, reach: 0, block: 0 }; this.fresh = true;
+    this.phase = Math.random(); this.clock = Math.random() * 9; this.act = null; this.layers = { tuck: 0, pocket: 0, reach: 0, block: 0 }; this.steps = Math.random(); this.drive = 0; this.fresh = true;
   }
 
   dress(k, who, slot, offense) {
@@ -151,17 +151,25 @@ export class Figure {
     this.clock += dt;
     // Pick the two gaits on either side of his speed, and step in time with the ground.
     let a = "walk", b = "walk", u = 0, way = "forward";
-    if (s.ahead < -0.4 && -s.ahead > Math.abs(s.aside) * 0.8) a = b = way = "backpedal";
+    if (s.guard && speed < 4.5) a = b = way = "passset";
+    else if (s.ahead < -0.4 && -s.ahead > Math.abs(s.aside) * 0.8) a = b = way = "backpedal";
     else if (Math.abs(s.aside) > Math.abs(s.ahead) * 1.3 && speed < 5.5) a = b = way = s.aside > 0 ? "shuffleL" : "shuffleR";
     else for (let i = 1; i < FORWARD.length && speed > GAITS[FORWARD[i - 1]]; i++) { a = FORWARD[i - 1]; b = FORWARD[i]; u = Math.min(1, (speed - GAITS[a]) / (GAITS[b] - GAITS[a])); }
     const A = C[a], B = C[b], reach = GAITS[a] * A.seconds * (1 - u) + GAITS[b] * B.seconds * u;
     this.phase = (this.phase + dt * Math.min(3, Math.max(0.5, speed / reach))) % 1;
+    if (way === "passset" && s.ahead > 0) this.phase = (this.phase + 1 - 2 * dt * Math.min(3, speed / reach)) % 1;
     const still = C[s.stand ?? "idle"];
     this.mix(still, this.clock, 1, all, true);
     const go = Math.min(1, Math.max(0, (speed - 0.25) / 0.7));
     if (go) { const keep = 1 - go; if (keep < 1) { this.mix(A, this.phase * A.seconds, go, all, true); this.mix(B, this.phase * B.seconds, u * go, all, true); } }
     const L = this.layers, ease = (k, on, rate) => (L[k] += ((on ? 1 : 0) - L[k]) * Math.min(1, dt * rate));
-    this.mix(C.block, this.clock, ease("block", s.block, 12), all, true);
+    // Locked up: braced and pushing, low and driving if he's winning, sitting back on his heels if he isn't.
+    const fight = ease("block", s.block, 14); this.drive += ((s.drive ?? 0) - this.drive) * Math.min(1, dt * 7);
+    if (fight > 0.001) {
+      this.steps = (this.steps + 1 + dt * Math.min(2.6, 1.5 + speed * 0.6) * (s.ahead < -0.15 ? -1 : 1)) % 1;
+      const at = (name) => this.steps * C[name].seconds, win = Math.min(1, Math.max(0, this.drive / 1.5)), lose = Math.min(1, Math.max(0, -this.drive / 1.3));
+      this.mix(C.block, at("block"), fight, all, true); this.mix(C.drive, at("drive"), fight * win, all, true); this.mix(C.anchor, at("anchor"), fight * lose, all, true);
+    }
     this.mix(C.pocket, this.clock, ease("pocket", s.pocket, 10), man.masks.upper, true);
     this.mix(C.tuck, 0, ease("tuck", s.tuck, 12), man.masks.carry, true);
     this.mix(C.reach, 0, ease("reach", s.reach, 14), man.masks.upper, true);

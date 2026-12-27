@@ -47,8 +47,11 @@ priv fn Game.carry(g: Game, i: u64) -> Want {
     let d = dir(side)
     let foes = other(side) * 11
     let speed = m.top * 0.96
-    let play = PLAYS[g.off_call % 14]
-    let following = g.kind == .Scrimmage && side == g.poss && !g.caught && slot_of(i) == 1 && d * (m.x - g.los) < 1.2
+    let play = g.play()
+    let designed = slot_of(i) == play.runner || (slot_of(i) == 0 && (play.style == .Keeper || play.style == .Pitch))
+    let following = g.kind == .Scrimmage && side == g.poss && !g.caught && designed && d * (m.x - g.los) < 1.2
+    // A quarterback who keeps it goes away from where the back went.
+    let lane = if g.keep { -std.f64.signum(play.lane) * 5.5 } else { play.lane }
     let best: f64 = -1000000.0
     let out = Want { x: d * speed, y: 0.0 }
     for k in 0..15 {
@@ -57,7 +60,7 @@ priv fn Game.carry(g: Game, i: u64) -> Want {
         let hy = std.f64.sin(a)
         let worth = std.f64.cos(a) * 1.5
         if following {
-            let aim_y = clamp(g.spot_y + d * play.lane, 3.0, WIDTH - 3.0)
+            let aim_y = clamp(g.spot_y + d * lane, 3.0, WIDTH - 3.0)
             let lx = g.los + d * 1.5 - m.x
             let ly = aim_y - m.y
             let n = std.f64.max(std.f64.hypot(lx, ly), 0.1)
@@ -88,11 +91,15 @@ priv fn Game.carry(g: Game, i: u64) -> Want {
 
 priv fn Game.quarterback(g: Game, i: u64) -> Want {
     let m = g.men[i]
-    let play = PLAYS[g.off_call % 14]
-    if play.style == .Handoff || play.style == .Draw || play.style == .Kneel {
+    let play = g.play()
+    if play.style == .Handoff || play.style == .Draw || play.style == .Keeper || play.style == .Kneel {
         return head_for(m, m.ax, m.ay, 5.0)
     }
-    if g.t < 1.0 { return head_for(m, m.ax, m.ay, m.top * 0.8) }
+    if play.style == .Pitch {
+        if g.t < 1.3 && std.f64.abs(m.y - m.ay) > 1.2 { return head_for(m, m.ax, m.ay, m.top * 0.9) }
+        return Want { x: dir(g.poss) * m.top * 0.9, y: (m.ay - m.y) * 0.5 }
+    }
+    if g.t < (if play.style == .Boot { 1.7 } else { 1.0 }) { return head_for(m, m.ax, m.ay, m.top * 0.8) }
     // Slide away from whoever got free.
     let foes = other(g.poss) * 11
     let wx: f64 = 0.0
@@ -128,6 +135,20 @@ priv fn Game.run_route(g: Game, i: u64) -> Want {
     head_for(m, clamp(m.x + dx / n * 6.0, 1.2, 118.8), clamp(m.y + dy / n * 6.0, 1.8, WIDTH - 1.8), speed * 0.8)
 }
 
+/// A lineman who is on his way around to lead a run, and hasn't got there yet.
+pub fn Game.pulling(g: Game, i: u64) -> bool {
+    let play = g.play()
+    if play.pull == NONE || g.kind != .Scrimmage || slot_of(i) != play.pull || side_of(i) != g.poss || g.caught || g.t > 1.6 { return false }
+    let d = dir(g.poss)
+    d * std.f64.signum(play.lane) * (g.spot_y + d * play.lane - g.men[i].y) > 0.8
+}
+
+/// The center and right guard on a screen, once they've held up the rush for a moment.
+pub fn Game.releasing(g: Game, i: u64) -> bool {
+    let s = slot_of(i)
+    (s == 8 || s == 9) && side_of(i) == g.poss && g.kind == .Scrimmage && g.flow != .Run && g.t > 0.8 && g.play().routes[0] == .Screen
+}
+
 priv fn Game.block(g: Game, i: u64) -> Want {
     let m = g.men[i]
     let side = g.ball_side()
@@ -138,16 +159,39 @@ priv fn Game.block(g: Game, i: u64) -> Want {
     }
     let gx = if g.ball.holder != NONE { g.men[g.ball.holder].x } else { g.ball.x }
     let gy = if g.ball.holder != NONE { g.men[g.ball.holder].y } else { g.ball.y }
+    if g.pulling(i) {
+        let lane = g.spot_y + d * g.play().lane
+        return head_for(m, g.los - d * (if std.f64.abs(lane - m.y) > 2.5 { 2.8 } else { 1.0 }), lane + (lane - m.y) * 0.2, m.top)
+    }
+    if g.releasing(i) {
+        let back = g.men[g.poss * 11 + 1]
+        return head_for(m, g.los + d * 1.0, back.by - d * (if slot_of(i) == 8 { 2.5 } else { 0.0 }), m.top)
+    }
+    if slot_of(i) == 1 && g.flow == .Pocket && g.t < 0.75 && g.play().fakes() && side == g.poss {
+        // Sell the run before he blocks anybody.
+        let q = g.men[g.poss * 11]
+        let hand: f64 = if g.play().style == .Boot { -std.f64.signum(g.play().lane) } else { 1.0 }
+        return head_for(m, q.x + d * 1.2, q.y + d * hand * 0.8, m.top * 0.85)
+    }
+    if m.help != NONE {
+        // Shoulder to shoulder with the man already on him.
+        let f = g.men[m.help]
+        let n = std.f64.max(gap(f.x, f.y, gx, gy), 0.1)
+        let ux = if g.protecting() { (gx - f.x) / n } else { -d }
+        let uy = if g.protecting() { (gy - f.y) / n } else { 0.0 }
+        let hand: f64 = if (m.y - f.y) * ux - (m.x - f.x) * uy > 0.0 { 1.0 } else { -1.0 }
+        let w = head_for(m, f.x + ux * 0.8 - uy * hand * 0.8, f.y + uy * 0.8 + ux * hand * 0.8, m.top * 0.8)
+        return Want { x: w.x + f.vx * 0.7, y: w.y + f.vy * 0.7 }
+    }
     if m.who == NONE {
         if g.flow == .Run { return head_for(m, gx + d * 7.0, m.y * 0.6 + gy * 0.4, m.top * 0.85) }
         return head_for(m, g.los - d * 2.0, m.y, 2.5)
     }
     let f = g.men[m.who]
     let n = std.f64.max(gap(f.x, f.y, gx, gy), 0.1)
-    let play = PLAYS[g.off_call % 14]
-    let protecting = g.kind == .Scrimmage && g.flow != .Run && (play.style == .Pass || play.style == .PlayAction)
+    let protecting = g.protecting()
     // In protection, get between the rusher and the ball well before he arrives.
-    let lead: f64 = if protecting { clamp(apart(m, f) * 0.9 + 0.5, 1.0, n * 0.7 + 0.3) } else { 0.6 }
+    let lead: f64 = if protecting { clamp(apart(m, f) * 0.6 + 0.4, 1.0, n * 0.7 + 0.3) } else { 0.6 }
     let tx = f.x + (gx - f.x) / n * lead + f.vx * 0.15
     let ty = f.y + (gy - f.y) / n * lead + f.vy * 0.15
     if protecting && d * (tx - g.los) > 0.5 { return head_for(m, g.los - d * 1.4, ty, m.top * 0.7) }
@@ -216,18 +260,29 @@ priv fn Game.defend(g: Game, i: u64) -> Want {
             return head_for(m, g.ball.tx, g.ball.ty, m.top)
         }
     }
+    let play = g.play()
+    let option = g.kind == .Scrimmage && g.flow == .Pocket && (play.style == .Pitch || play.style == .Keeper)
+    if option && slot >= 4 && slot < 7 && g.t > 0.4 {
+        // Linebackers flow with the ball instead of dropping.
+        let q = g.men[g.poss * 11]
+        return head_for(m, g.los + d * 1.5, q.y + (if play.style == .Pitch { d * std.f64.signum(play.lane) * 2.5 } else { 0.0 }), m.top * 0.85)
+    }
     match m.job {
         .Rush => {
+            if g.kind == .Scrimmage && g.flow == .Pocket && play.style == .Boot && g.t < (if slot == 0 || slot == 3 { 0.7 } else { 1.1 }) {
+                // The front chases the fake.
+                return head_for(m, g.los - d * 3.0, g.spot_y - d * std.f64.signum(play.lane) * 3.5, m.top * 0.7)
+            }
             if g.kind == .FieldGoal { return head_for(m, g.los - d * 7.0, g.spot_y, m.top * 0.9) }
             let q = g.men[g.poss * 11]
             // The ends keep outside the quarterback until they're past the line.
-            let wide: f64 = if (slot == 0 || slot == 3) && d * (m.x - g.los) > -3.0 { (m.y - g.spot_y) * 0.5 } else { 0.0 }
+            let wide: f64 = if (slot == 0 || slot == 3) && play.style != .Pitch && d * (m.x - g.los) > -4.2 { (m.y - g.spot_y) * 0.8 } else { 0.0 }
             head_for(m, q.x, q.y + wide, m.top * 0.86)
         }
         .Man => g.cover_man(m)
         .Zone => {
-            let fake = PLAYS[g.off_call % 14].style == .PlayAction
-            if fake && slot < 7 && g.t < 1.15 { return Want { x: -d * 3.5, y: 0.0 } }
+            let bite: f64 = if g.play().style == .Boot { 0.7 } else { 1.15 }
+            if g.play().fakes() && slot < 7 && g.t < bite { return Want { x: -d * 3.5, y: 0.0 } }
             g.cover_zone(m)
         }
         _ => REST
@@ -241,11 +296,11 @@ pub fn Game.think(g: Game, i: u64) -> Want {
     let steering = i == g.controlled && g.human == side
     let pushing = std.f64.abs(g.stick_x) + std.f64.abs(g.stick_y) > 0.1
     if m.diving { return Want { x: m.vx, y: m.vy } }
-    let play = PLAYS[g.off_call % 14]
-    let waiting = g.flow == .Pocket && play.style != .Pass && play.style != .PlayAction && side == g.poss
+    let play = g.play()
+    let waiting = g.flow == .Pocket && !play.passing() && play.style != .Pitch && side == g.poss
     if steering && !pushing && !waiting && g.flow == .Pocket && g.ball.holder == i {
         // Until the person takes over, he drops back the way he was coached to.
-        return head_for(m, m.ax, m.ay, m.top * 0.8)
+        return if play.style == .Pitch { g.quarterback(i) } else { head_for(m, m.ax, m.ay, m.top * 0.8) }
     }
     if steering && !waiting && g.flow != .Kicked && (pushing || g.ball.holder == i) {
         let quick: f64 = if g.held(SPRINT) && g.stamina > 0.02 { 1.0 } else { 0.84 }
@@ -271,6 +326,9 @@ pub fn Game.think(g: Game, i: u64) -> Want {
             if g.flow == .Pocket {
                 let q = g.men[g.poss * 11]
                 if play.style == .Draw && g.t < 0.12 { return REST }
+                if play.style == .Pitch {
+                    return head_for(m, q.x - dir(side) * 1.5, q.y + dir(side) * std.f64.signum(play.lane) * 4.4, m.top)
+                }
                 return head_for(m, q.x, q.y + dir(side) * std.f64.signum(play.lane) * 0.6, m.top * 0.85)
             }
             g.block(i)

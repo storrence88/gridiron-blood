@@ -25,9 +25,9 @@ fn run_until(mut g: Game, p: Phase, most: u64) -> bool {
 }
 
 test "every play finishes against every defense" {
-    for off in 0..16 {
-        for def in 0..7 {
-            let g = at_forty(off * 7 + def + 1, off, def)
+    for off in 0..(CALL_KICK + 1) {
+        for def in 0..SHELL_COUNT {
+            let g = at_forty(off * SHELL_COUNT + def + 1, off, def)
             assert run_until(mut g, .Dead, 2400)
         }
     }
@@ -161,7 +161,7 @@ test "holding a direction moves the runner that way" {
 }
 
 test "a person's throw goes to the man they picked" {
-    let g = at_forty(11, 7, 0)
+    let g = at_forty(11, 13, 0)
     g.human = 0
     g.controlled = 0
     for _ in 0..50 { g.tick(0, 0.0, 0.0) }
@@ -173,7 +173,7 @@ test "a person's throw goes to the man they picked" {
 }
 
 test "a person's quarterback drops back by himself until they steer" {
-    let g = at_forty(11, 7, 0)
+    let g = at_forty(11, 13, 0)
     g.human = 0
     g.controlled = 0
     for _ in 0..50 { g.tick(0, 0.0, 0.0) }
@@ -191,4 +191,49 @@ test "running out the first half brings the opening receiver out to kick" {
     g.whistle(.Tackle, 54.0, MID, 0)
     assert run_until(mut g, .PreSnap, 400)
     assert g.quarter == 3 && g.kind == .Kickoff && g.poss == 1
+}
+
+test "a keeper gives the ball to the back unless the person holds on to it" {
+    for keep in 0..2 {
+        let g = at_forty(21, 10, 0)
+        g.human = 0
+        g.controlled = 0
+        for _ in 0..50 { g.tick(0, 0.0, 0.0) }
+        g.tick(ACTION, 0.0, 0.0)
+        g.tick(if keep == 1 { TRICK } else { 0 }, 0.0, 0.0)
+        for _ in 0..200 {
+            if g.flow == .Run { break }
+            g.tick(0, 0.0, 0.0)
+        }
+        assert g.flow == .Run
+        assert g.ball.holder == (if keep == 1 { 0 } else { 1 })
+    }
+}
+
+test "a pitch goes to the back when the person asks for it" {
+    let g = at_forty(22, 11, 0)
+    g.human = 0
+    g.controlled = 0
+    for _ in 0..50 { g.tick(0, 0.0, 0.0) }
+    g.tick(ACTION, 0.0, 0.0)
+    for _ in 0..40 { g.tick(0, 0.0, 0.0) }
+    assert g.ball.holder == 0
+    g.tick(TRICK, 0.0, 0.0)
+    assert g.ball.holder == 1 && g.controlled == 1
+}
+
+test "men who are locked up stay face to face and don't share one body" {
+    let g = at_forty(31, 0, 0)
+    assert run_until(mut g, .Live, 400)
+    for _ in 0..70 {
+        g.tick(0, 0.0, 0.0)
+        if g.phase != .Live { return }
+        for i in 0..11 {
+            let m = g.men[i]
+            if m.lock == NONE { continue }
+            assert g.men[m.lock].lock == i
+            assert m.drive + g.men[m.lock].drive == 0.0
+            if m.bout > 0.5 { assert apart(m, g.men[m.lock]) > 0.7 && apart(m, g.men[m.lock]) < 2.5 }
+        }
+    }
 }

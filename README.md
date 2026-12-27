@@ -27,9 +27,12 @@ python3 -m http.server -d dist 8000      # then open http://localhost:8000
 | Lob (hold while throwing) | Q | LT |
 | Throw it away | X | |
 | Juke, or switch defender | E | B |
+| Keep it, or pitch it, on an option run | E | B |
+| Change section on the call sheet | Q, E | LB, RB |
 | Timeout, camera, pause, sound | T, C, P, M | Start pauses |
 
-On defense, let go of the stick and the computer plays your man's assignment.
+The camera sits behind the offense on every scrimmage play, whoever has the ball, and the stick
+always follows the screen. On defense a yellow arrow marks your man. Let go of the stick and the computer plays your man's assignment.
 
 ## Where things are
 
@@ -51,6 +54,10 @@ On defense, let go of the stick and the computer plays your man's assignment.
 The state is one flat struct that the page owns and passes in by pointer. The game
 runs 60 ticks a second from a seed, so the same seed and buttons replay the same game.
 
+Blocking lives in `grapple` in `sim/action.blood`. Two men who lock up push in surges, work around
+each other, and break apart with a swim, a rip or one of them on his back. The page only draws what
+the view says: whom a man is locked with, how fast he's winning and which move ended it.
+
 Enum order in `sim/types.blood` is mirrored in `sim/codes.blood` and `web/sim.js`, and
 the lists in `web/clubs.js` follow `PLAYS`, `SHELLS` and `CLUBS`. Change them together.
 
@@ -70,6 +77,6 @@ The page paints each uniform itself, on the layout listed near the top of `art/p
 
 ## House rules
 
-Teams don't switch ends between quarters, so you always attack up the screen. Penalties
+Teams don't switch ends between quarters. The offense always attacks up the screen. Penalties
 are accepted or declined automatically. Overtime is sudden death. There are no onside
 kicks, blocked kicks or injuries.

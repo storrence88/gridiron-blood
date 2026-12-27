@@ -13,7 +13,10 @@ priv fn Game.send(mut g: Game, i: u64, back: f64, right: f64) {
     g.men[i].ay = p.1
 }
 
-priv fn man_shell(s: Shell) -> bool { s == .ManFree || s == .ManBlitz }
+priv fn man_shell(s: Shell) -> bool { s == .ManFree || s == .ManBlitz || s == .CornerFire }
+
+/// The play that was called. A punt or a kick counts as the first one.
+pub fn Game.play(g: Game) -> Play { PLAYS[g.off_call % PLAY_COUNT] }
 
 /// Fills in every man's speed and strength for the unit he plays on.
 priv fn Game.suit_up(mut g: Game) {
@@ -40,6 +43,10 @@ priv fn Game.suit_up(mut g: Game) {
         m.down = 0.0
         m.burst = 0.0
         m.diving = false
+        m.bout = 0.0
+        m.drive = 0.0
+        m.help = NONE
+        m.feat = 0
         m.leg = 0
         m.job = .Idle
         g.men[i] = m
@@ -49,8 +56,8 @@ priv fn Game.suit_up(mut g: Game) {
 priv fn Game.spots_scrimmage(mut g: Game) {
     let atk = g.poss * 11
     let def = other(g.poss) * 11
-    let form = PLAYS[g.off_call % 14].form
-    let shell = SHELLS[g.def_call % 7]
+    let form = g.play().form
+    let shell = SHELLS[g.def_call % SHELL_COUNT]
     for s in 0..11 {
         let o = offense_spot(form, s)
         g.send(atk + s, o.back, o.right)
@@ -60,11 +67,19 @@ priv fn Game.spots_scrimmage(mut g: Game) {
     if form == .Heavy && shell != .Prevent {
         // Two backs mean a run is likely, so the linebackers and a safety creep up.
         for s in 4..7 { g.men[def + s].ax -= dir(g.poss) * 0.7 }
-        if shell != .CoverTwo { g.send(def + 10, -4.8, -7.5) }
+        if shell != .CoverTwo && shell != .TwoMan && shell != .Quarters && shell != .SafetyFire { g.send(def + 10, -4.8, -7.5) }
     }
     if man_shell(shell) && form != .Heavy {
         g.men[def + 10].ay = g.men[atk + 4].ay
     }
+    if (shell == .TwoMan || shell == .AllOut || shell == .SafetyFire) && form != .Heavy {
+        // Somebody walks out over the slot man.
+        let over = if shell == .AllOut { 10 } else { 4 }
+        g.men[def + over].ay = g.men[atk + 4].ay
+    }
+    if form == .Empty { g.men[def + 5].ay = g.men[atk + 1].ay }
+    // A corner who is coming cheats in a little, but not enough to give it away.
+    if shell == .CornerFire { g.men[def + 8].ay -= dir(g.poss) * 4.0 }
 }
 
 priv fn Game.spots_kickoff(mut g: Game) {
@@ -118,7 +133,7 @@ priv fn Game.spots_field_goal(mut g: Game) {
         g.send(def + s, if s < 9 { -1.0 } else { -7.0 }, if s < 9 { (k - 4.0) * 1.5 } else { (k - 9.5) * 12.0 })
     }
     g.send(atk, 9.2, -2.0)
-    g.send(atk + 1, 7.0, 0.4)
+    g.send(atk + 1, 7.0, 0.75)
     g.send(atk + 2, 1.0, -6.5)
     g.send(atk + 3, 1.0, 6.5)
     g.send(atk + 4, 0.9, -4.9)
@@ -185,7 +200,7 @@ priv fn Game.shadow(mut g: Game, i: u64, slot: u64) {
 priv fn Game.assign_shell(mut g: Game) {
     let b = other(g.poss) * 11
     for s in 0..4 { g.men[b + s].job = .Rush }
-    match SHELLS[g.def_call % 7] {
+    match SHELLS[g.def_call % SHELL_COUNT] {
         .CoverTwo => {
             g.zone(b + 4, 8.0, -9.0)
             g.zone(b + 5, 9.0, 0.0)
@@ -240,6 +255,61 @@ priv fn Game.assign_shell(mut g: Game) {
             g.shadow(b + 9, 4)
             g.zone(b + 10, 3.0, 5.0)
         }
+        .Quarters => {
+            g.zone(b + 4, 7.0, -9.0)
+            g.zone(b + 5, 8.0, 0.0)
+            g.zone(b + 6, 7.0, 9.0)
+            g.zone(b + 7, 16.0, -19.0)
+            g.zone(b + 8, 16.0, 19.0)
+            g.zone(b + 9, 17.0, -7.0)
+            g.zone(b + 10, 17.0, 7.0)
+        }
+        .TwoMan => {
+            g.shadow(b + 4, 4)
+            g.shadow(b + 5, 1)
+            g.shadow(b + 6, 5)
+            g.shadow(b + 7, 2)
+            g.shadow(b + 8, 3)
+            g.zone(b + 9, 18.0, -12.0)
+            g.zone(b + 10, 18.0, 12.0)
+        }
+        .AllOut => {
+            g.men[b + 4].job = .Rush
+            g.men[b + 5].job = .Rush
+            g.shadow(b + 6, 5)
+            g.shadow(b + 7, 2)
+            g.shadow(b + 8, 3)
+            g.shadow(b + 9, 1)
+            g.shadow(b + 10, 4)
+        }
+        .CornerFire => {
+            g.men[b + 8].job = .Rush
+            g.zone(b + 4, 7.0, -5.0)
+            g.zone(b + 5, 8.0, 3.0)
+            g.zone(b + 6, 6.0, 13.0)
+            g.zone(b + 7, 17.0, -17.0)
+            g.zone(b + 9, 17.0, 14.0)
+            g.zone(b + 10, 16.0, -1.0)
+        }
+        .SafetyFire => {
+            g.men[b + 10].job = .Rush
+            g.shadow(b + 4, 4)
+            g.shadow(b + 5, 1)
+            g.shadow(b + 6, 5)
+            g.shadow(b + 7, 2)
+            g.shadow(b + 8, 3)
+            g.zone(b + 9, 17.0, 0.0)
+        }
+        .DropEight => {
+            g.zone(b + 0, 5.5, -11.0)
+            g.zone(b + 4, 8.0, -5.0)
+            g.zone(b + 5, 9.0, 2.0)
+            g.zone(b + 6, 7.0, 10.0)
+            g.zone(b + 7, 15.0, -19.0)
+            g.zone(b + 8, 15.0, 19.0)
+            g.zone(b + 9, 19.0, -8.0)
+            g.zone(b + 10, 19.0, 8.0)
+        }
         .Prevent => {
             g.zone(b + 4, 13.0, -13.0)
             g.zone(b + 5, 14.0, 0.0)
@@ -273,17 +343,25 @@ pub fn Game.assign(mut g: Game) {
     let def = other(g.poss) * 11
     match g.kind {
         .Scrimmage => {
-            let play = PLAYS[g.off_call % 14]
-            let passing = play.style == .Pass || play.style == .PlayAction
+            let play = g.play()
+            let passing = play.passing()
             for s in 1..11 { g.men[atk + s].job = .Block }
             g.men[atk].job = .Quarterback
-            g.send(atk, if passing { 7.4 } else if play.form == .Shotgun { 5.0 } else { 4.6 }, 0.0)
+            let deep: f64 = match play.style {
+                .Pass | .PlayAction => 7.4
+                .Boot => 7.8
+                .Pitch => 3.4
+                .Keeper => 3.8
+                _ => if play.form == .Shotgun { 5.0 } else { 4.6 }
+            }
+            // On a boot or a pitch he runs wide. Otherwise he stays behind the ball.
+            g.send(atk, deep, if play.style == .Boot || play.style == .Pitch { play.lane } else { 0.0 })
             if passing {
                 for s in 0..5 {
                     if play.routes[s] != .Stay { g.assign_route(atk + 1 + s, play.routes[s]) }
                 }
-            } else if play.style != .Kneel && play.style != .Sneak {
-                g.men[atk + 1].job = .Carry
+            } else if play.runner != 0 {
+                g.men[atk + play.runner].job = .Carry
             }
             g.assign_shell()
         }

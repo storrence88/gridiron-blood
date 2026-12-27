@@ -5,6 +5,8 @@ namespace gridiron
 const GRAVITY: f64 = 10.7
 const POST_HALF: f64 = 3.08
 const BAR: f64 = 3.33
+/// Yards between two men who are locked up.
+const FIT: f64 = 1.02
 const BLOCK_ORDER: [u64; 11] = [10, 6, 9, 7, 8, 5, 4, 3, 2, 1, 0]
 
 pub fn Game.start_flow(mut g: Game, f: Flow) {
@@ -14,13 +16,19 @@ pub fn Game.start_flow(mut g: Game, f: Flow) {
 
 priv fn Game.unlock(mut g: Game, i: u64) {
     let j = g.men[i].lock
-    if j != NONE { g.men[j].lock = NONE }
+    if j != NONE {
+        g.men[j].lock = NONE
+        g.men[j].drive = 0.0
+    }
     g.men[i].lock = NONE
+    g.men[i].drive = 0.0
 }
 
 priv fn Game.unlock_all(mut g: Game) {
     for i in 0..22 {
         g.men[i].lock = NONE
+        g.men[i].drive = 0.0
+        g.men[i].help = NONE
         g.men[i].who = NONE
         g.men[i].free = 0.2
     }
@@ -53,22 +61,29 @@ priv fn Game.pick_blocks(mut g: Game) {
         let j = g.men[side * 11 + s].lock
         if j != NONE { taken[j % 11] = true }
     }
-    let style = PLAYS[g.off_call % 14].style
-    let protecting = g.kind == .Scrimmage && (g.flow == .Pocket || g.flow == .Air) && (style == .Pass || style == .PlayAction)
+    let play = g.play()
+    let protecting = g.protecting()
+    // A keeper leaves the end on the far side alone and makes him choose.
+    let spared: u64 = if g.kind == .Scrimmage && play.style == .Keeper { if play.lane < 0.0 { 3 } else { 0 } } else { NONE }
     // The tackles pick first, then the guards, the center and everyone else.
     for s in BLOCK_ORDER {
         let i = side * 11 + s
         let m = g.men[i]
         if i == g.ball.holder || m.lock != NONE || m.down > 0.0 { continue }
         let blocking = m.job == .Block || (g.flow == .Run && m.job != .Idle)
+        g.men[i].help = NONE
         if !blocking { continue }
+        if g.pulling(i) || g.releasing(i) {
+            g.men[i].who = NONE
+            continue
+        }
         let best = NONE
         let low: f64 = 22.0
         for f in 0..11 {
-            if taken[f] { continue }
+            if taken[f] || f == spared { continue }
             let e = g.men[foes + f]
             if e.down > 0.0 { continue }
-            if g.flow == .Pocket && g.kind == .Scrimmage && s >= 6 && f >= 7 { continue }
+            if g.flow == .Pocket && g.kind == .Scrimmage && s >= 6 && f >= 7 && e.job != .Rush { continue }
             if protecting && e.job != .Rush { continue }
             let cost = if protecting { std.f64.abs(m.y - e.y) + std.f64.abs(m.x - e.x) * 0.5 } else { apart(m, e) + gap(e.x, e.y, gx, gy) * 0.45 }
             let cost2 = if foes + f == m.who { cost - 1.0 } else { cost }
@@ -79,14 +94,79 @@ priv fn Game.pick_blocks(mut g: Game) {
         }
         g.men[i].who = best
         if best != NONE { taken[best % 11] = true }
+        // With nobody to take, or a linebacker who can wait, he helps the man next to him first.
+        let climbing = !protecting && g.kind == .Scrimmage && g.t < 0.75 && s >= 6 && best != NONE && best % 11 >= 4
+        if s >= 5 && (best == NONE || climbing) { g.men[i].help = g.neighbor(i) }
+    }
+}
+
+/// Whether the offense is protecting a passer rather than opening a hole.
+pub fn Game.protecting(g: Game) -> bool {
+    g.kind == .FieldGoal || (g.kind == .Scrimmage && (g.flow == .Pocket || g.flow == .Air) && (g.play().passing() || g.play().style == .Draw))
+}
+
+/// The man locked up with this blocker's nearest teammate, if he's close enough to help with.
+priv fn Game.neighbor(g: Game, i: u64) -> u64 {
+    let best = NONE
+    let near: f64 = 2.9
+    for s in 5..11 {
+        let t = g.men[side_of(i) * 11 + s]
+        if t.lock == NONE || t.lock % 11 >= 7 { continue }
+        let r = apart(g.men[i], g.men[t.lock])
+        if r < near {
+            near = r
+            best = t.lock
+        }
+    }
+    best
+}
+
+/// Ends a block. The winner gets away with the move, and the loser needs a moment.
+priv fn Game.break_block(mut g: Game, winner: u64, loser: u64, feat: u64) {
+    g.unlock(winner)
+    let flat = feat == 3
+    if flat {
+        g.men[loser].down = 1.5
+        g.men[loser].vx *= 0.4
+        g.men[loser].vy *= 0.4
+    }
+    let m = if flat { loser } else { winner }
+    g.men[m].feat = feat
+    g.men[m].feat_t = if flat { 1.5 } else { 0.5 }
+    g.men[winner].free = if flat { 0.3 } else { 1.1 }
+    g.men[loser].free = 0.5
+}
+
+/// Two men meet. Whoever brought more to the collision wins the first step.
+priv fn Game.engage(mut g: Game, i: u64, j: u64, gy: f64) {
+    let b = g.men[i]
+    let f = g.men[j]
+    let n = std.f64.max(apart(b, f), 0.1)
+    let nx = (f.x - b.x) / n
+    let ny = (f.y - b.y) / n
+    let mine = std.f64.max(b.vx * nx + b.vy * ny, 0.0) * b.power
+    let his = std.f64.max(-f.vx * nx - f.vy * ny, 0.0) * f.power
+    let jolt = clamp((mine - his) * 0.6, -1.5, 1.5)
+    let slot = slot_of(j)
+    // Ends rush around the outside. Inside, a man picks a gap.
+    let way: f64 = if !g.protecting() { std.f64.signum(gy - f.y) } else if slot == 0 || slot == 3 { std.f64.signum(f.y - g.spot_y) } else if g.chance(0.5) { 1.0 } else { -1.0 }
+    g.men[i].lock = j
+    g.men[j].lock = i
+    for k in [i, j] {
+        g.men[k].bout = 0.0
+        g.men[k].way = way
+        g.men[k].drive = if k == i { jolt } else { -jolt }
+        g.men[k].surge = jolt
     }
 }
 
 priv fn Game.grapple(mut g: Game) {
     let side = g.ball_side()
     let d = dir(side)
-    let pocket = g.flow == .Pocket || g.flow == .Air
-    // Blockers who reach their man lock up with him.
+    let guarding = g.protecting()
+    let play = g.play()
+    let gx = if g.ball.holder != NONE { g.men[g.ball.holder].x } else { g.ball.x }
+    let gy = if g.ball.holder != NONE { g.men[g.ball.holder].y } else { g.ball.y }
     for s in 0..11 {
         let i = side * 11 + s
         let m = g.men[i]
@@ -94,47 +174,101 @@ priv fn Game.grapple(mut g: Game) {
         let j = m.who
         let f = g.men[j]
         if f.lock != NONE || f.free > 0.0 || f.down > 0.0 || f.diving { continue }
-        if apart(m, f) < (if pocket { 1.5 } else { 1.25 }) {
-            g.men[i].lock = j
-            g.men[j].lock = i
-        }
+        if m.help != NONE && g.t < 0.6 { continue }
+        if apart(m, f) < (if guarding { 1.5 } else { 1.3 }) { g.engage(i, j, gy) }
     }
-    let gx = if g.ball.holder != NONE { g.men[g.ball.holder].x } else { g.ball.x }
-    let gy = if g.ball.holder != NONE { g.men[g.ball.holder].y } else { g.ball.y }
+    // The whole line leans the way a wide run is going.
+    let flows = g.kind == .Scrimmage && !guarding && !g.caught && g.t < 1.8 && std.f64.abs(play.lane) > 4.0
+    let drift: f64 = if flows { d * std.f64.signum(play.lane) * 0.4 } else { 0.0 }
     for s in 0..11 {
         let i = side * 11 + s
         let j = g.men[i].lock
         if j == NONE { continue }
+        if g.releasing(i) {
+            // On a screen he lets his man go and runs out in front of the catch.
+            g.unlock(i)
+            g.men[i].free = 0.8
+            continue
+        }
         let b = g.men[i]
         let f = g.men[j]
         let edge = b.power - f.power
-        let n = std.f64.max(gap(f.x, f.y, gx, gy), 0.1)
-        let vx: f64 = 0.0
-        let vy: f64 = 0.0
-        if pocket {
-            // The rush walks the blocker back toward the ball.
-            let v = clamp((if g.human == side { 0.7 } else { 1.15 }) - edge * 4.0, 0.2, 2.6)
-            vx = (gx - f.x) / n * v
-            vy = (gy - f.y) / n * v * 0.6
-        } else {
-            let v = clamp(1.0 + edge * 4.0, -0.8, 2.6)
-            vx = d * v
-            vy = (f.y - gy) / n * 0.7
+        for k in 5..11 {
+            let t = side * 11 + k
+            if g.men[t].help == j && apart(g.men[t], f) < 1.6 { edge += 0.1 }
         }
-        g.men[i].vx = vx
-        g.men[i].vy = vy
-        g.men[j].vx = vx
-        g.men[j].vy = vy
+        // Push comes in surges, and nobody wins every one.
+        let base: f64 = if guarding { edge * 4.0 - (if g.human == side { 0.7 } else { 1.15 }) } else { 0.7 + edge * 4.0 + (if play.style == .Draw && !g.caught && g.t < 2.2 { 1.2 } else if std.f64.abs(play.lane) > 5.0 { -0.25 } else { 0.0 }) }
+        let surge = b.surge
+        if g.chance(TICK * 2.6) { surge = clamp(base + g.wobble() * 0.85, -2.6, 2.6) }
+        let drive = b.drive + clamp(surge - b.drive, -8.0 * TICK, 8.0 * TICK)
+        // `ux, uy` points from the ball to the defender: the way the blocker wants him to go.
+        let n = std.f64.max(gap(f.x, f.y, gx, gy), 0.1)
+        let ux = (f.x - gx) / n
+        let uy = (f.y - gy) / n
+        if !guarding {
+            let k = std.f64.hypot(1.0, uy * 0.8)
+            ux = d / k
+            uy = uy * 0.8 / k
+        }
+        // `px, py` goes around the blocker, on the side the defender is working.
+        let px = -uy
+        let py = ux
+        if py * b.way < 0.0 {
+            px = -px
+            py = -py
+        }
+        let slide = clamp(0.75 - edge * 1.5, 0.2, 1.2) * (if slot_of(j) == 0 || slot_of(j) == 3 { 1.3 } else { 0.8 })
+        let fx = ux * drive + px * slide
+        let fy = uy * drive + py * slide + drift
+        // The blocker keeps himself between the two, a little late.
+        let late = std.f64.min(b.bout, 1.4) * 0.3
+        let tx = f.x - ux * FIT - px * late
+        let ty = f.y - uy * FIT - py * late
+        g.men[j].vx = f.vx + (fx - f.vx) * 0.25
+        g.men[j].vy = f.vy + (fy - f.vy) * 0.25
+        g.men[i].vx = fx + clamp((tx - b.x) * 6.0, -3.5, 3.5)
+        g.men[i].vy = fy + clamp((ty - b.y) * 6.0, -3.5, 3.5)
+        for k in [i, j] {
+            g.men[k].bout = b.bout + TICK
+            g.men[k].surge = surge
+            g.men[k].drive = if k == i { drive } else { -drive }
+        }
         // A person needs longer than the computer to find a receiver.
-        let rush: f64 = if g.human == side { 0.16 + g.level.to_f64() * 0.08 } else { 0.52 }
-        let rate = (if pocket { rush } else { 0.55 }) * std.f64.exp(-edge * 3.5)
+        let rush: f64 = if g.human == side { 0.16 + g.level.to_f64() * 0.08 } else { 0.5 }
+        let rate = (if guarding { rush } else { 0.55 }) * std.f64.exp(-edge * 3.5)
         // A person's own defender can fight off a block by working at it.
         let work: f64 = if j == g.controlled && g.human == side_of(j) && g.hit(ACTION | TRICK) { 0.2 } else { 0.0 }
-        if g.chance(rate * TICK + work) || apart(b, f) > 2.2 {
-            g.men[i].lock = NONE
-            g.men[j].lock = NONE
-            g.men[j].free = 1.1
-            g.men[i].free = 0.5
+        if drive > 1.5 && g.chance(TICK * (if guarding { 0.08 } else { 0.3 })) {
+            g.break_block(i, j, 3)
+        } else if drive < -1.7 && guarding && slot_of(j) < 7 && g.chance(TICK * 0.12) {
+            g.break_block(j, i, 3)
+        } else if g.chance(rate * TICK + work) || apart(b, f) > 2.4 {
+            g.break_block(j, i, if g.chance(0.5) { 1 } else { 2 })
+            g.men[j].vx = px * 3.2 - ux * 2.6
+            g.men[j].vy = py * 3.2 - uy * 2.6
+            g.men[i].vx *= 0.3
+            g.men[i].vy *= 0.3
+        }
+    }
+}
+
+/// Nobody stands inside anybody else. Men closer than `room` ease apart.
+pub fn Game.spread(mut g: Game, room: f64) {
+    let part: f64 = if g.phase == .Live { 0.5 } else { 0.04 }
+    for i in 0..22 {
+        for j in (i + 1)..22 {
+            let a = g.men[i]
+            let b = g.men[j]
+            if a.down > 0.0 || b.down > 0.0 { continue }
+            let r = apart(a, b)
+            if r < room && r > 0.001 {
+                let push = (room - r) * part / r
+                g.men[i].x += (a.x - b.x) * push
+                g.men[i].y += (a.y - b.y) * push
+                g.men[j].x -= (a.x - b.x) * push
+                g.men[j].y -= (a.y - b.y) * push
+            }
         }
     }
 }
@@ -170,6 +304,8 @@ priv fn Game.move_men(mut g: Game) {
         m.free = std.f64.max(m.free - TICK, 0.0)
         m.cool = std.f64.max(m.cool - TICK, 0.0)
         m.down = std.f64.max(m.down - TICK, 0.0)
+        m.feat_t = std.f64.max(m.feat_t - TICK, 0.0)
+        if m.feat_t <= 0.0 { m.feat = 0 }
         if m.burst > 0.0 {
             m.burst -= TICK
             if m.burst <= 0.0 && m.diving && i != g.ball.holder {
@@ -179,22 +315,7 @@ priv fn Game.move_men(mut g: Game) {
         }
         g.men[i] = m
     }
-    // Nobody stands inside anybody else.
-    for i in 0..22 {
-        for j in (i + 1)..22 {
-            let a = g.men[i]
-            let b = g.men[j]
-            if a.down > 0.0 || b.down > 0.0 { continue }
-            let r = apart(a, b)
-            if r < 0.75 && r > 0.001 {
-                let push = (0.75 - r) * 0.5 / r
-                g.men[i].x += (a.x - b.x) * push
-                g.men[i].y += (a.y - b.y) * push
-                g.men[j].x -= (a.x - b.x) * push
-                g.men[j].y -= (a.y - b.y) * push
-            }
-        }
-    }
+    g.spread(0.75)
     if g.flow == .Pocket || g.flow == .Air {
         for s in 1..6 {
             let i = g.poss * 11 + s
@@ -222,6 +343,8 @@ priv fn Game.tackles(mut g: Game) {
         let p = 0.70 + (m.skill - 0.65) * 0.9 - (c.power - 0.4) * 0.5
         if g.flow == .Pocket { p = 0.8 }
         if m.lock != NONE { p *= 0.22 }
+        // It takes more than one man to stop a sneak cold.
+        if g.t < 1.1 && g.play().style == .Sneak && g.kind == .Scrimmage { p *= 0.4 }
         if m.diving { p *= 0.85 }
         if mine { p += 0.12 }
         if c.burst > 0.0 && !c.diving { p *= 0.35 }
@@ -309,7 +432,7 @@ pub fn Game.throw_to(mut g: Game, to: u64, lob: bool) {
         }
         let (_, rush) = g.nearest_foe(q.x, q.y, g.poss)
         far = gap(q.x, q.y, tx, ty)
-        let miss = 0.12 + far * 0.017 * (1.55 - q.skill)
+        let miss = 0.12 + far * 0.0195 * (1.55 - q.skill)
         if rush < 2.0 { miss *= 1.4 }
         if std.f64.hypot(q.vx, q.vy) > 4.0 { miss *= 1.35 }
         if g.human == other(g.poss) { miss *= 1.5 - g.level.to_f64() * 0.2 }
@@ -502,8 +625,7 @@ priv fn Game.obey(mut g: Game) {
         g.stamina = std.f64.min(g.stamina + TICK * 0.12, 1.0)
     }
     if g.ball.holder == i && g.flow == .Pocket {
-        let style = PLAYS[g.off_call % 14].style
-        if style != .Pass && style != .PlayAction { return }
+        if !g.play().passing() { return }
         if g.hit(AWAY) {
             g.throw_to(NONE, true)
             return
@@ -578,7 +700,7 @@ priv fn Game.carry_ball(mut g: Game) {
 }
 
 priv fn Game.pocket(mut g: Game) {
-    let play = PLAYS[g.off_call % 14]
+    let play = g.play()
     let q = g.poss * 11
     let d = dir(g.poss)
     match play.style {
@@ -588,11 +710,32 @@ priv fn Game.pocket(mut g: Game) {
             g.star = q
             g.whistle(.Kneel, g.los - d * 1.0, g.spot_y, g.poss)
         }
-        .Handoff | .Draw => {
-            let ready: f64 = if play.style == .Draw { 0.75 } else { 0.3 }
-            if g.t > ready && (apart(g.men[q], g.men[q + 1]) < 1.9 || g.t > ready + 0.9) {
+        .Handoff | .Draw | .Keeper => {
+            let r = q + play.runner
+            let ready: f64 = if play.style == .Draw { 0.6 } else if play.style == .Keeper { 0.45 } else { 0.3 }
+            if play.style == .Keeper {
+                if !g.auto(g.poss) {
+                    if g.hit(TRICK) { g.keep = true }
+                } else {
+                    // He keeps it when the end he left alone chases the back.
+                    let e = g.men[other(g.poss) * 11 + (if play.lane < 0.0 { 3 } else { 0 })]
+                    g.keep = std.f64.abs(e.y - g.men[q].y) < 3.4
+                }
+            }
+            let latest: f64 = if play.runner == 1 { 0.9 } else { 1.5 }
+            if g.t > ready && (apart(g.men[q], g.men[r]) < 1.9 || g.t > ready + latest) {
+                g.give(if g.keep { q } else { r })
+                g.cue(.Handoff)
+            }
+        }
+        .Pitch => {
+            let (_, near) = g.nearest_foe(g.men[q].x, g.men[q].y, g.poss)
+            let toss = if g.auto(g.poss) { near < 2.6 && g.chance(TICK * 14.0) } else { g.hit(TRICK | THROW) }
+            if toss && g.t > 0.35 {
                 g.give(q + 1)
                 g.cue(.Handoff)
+            } else if d * (g.men[q].x - g.los) > 0.3 {
+                g.give(q)
             }
         }
         _ => {

@@ -33,6 +33,7 @@ export function play(cue) {
   else if (cue === "throw") burst(2400, 0.16, 0.35, "bandpass");
   else if (cue === "catch") { burst(700, 0.08, 1.1); roar(0.2, 0.7); }
   else if (cue === "hit") { burst(420, 0.2, 2.6); tone(120, 45, 0.16, 0.6); burst(1900, 0.05, 0.6, "bandpass"); }
+  else if (cue === "pads") for (const w of [0, 0.05, 0.09, 0.16]) burst(380 + w * 1500, 0.12, 0.9 - w * 3, "lowpass", w);
   else if (cue === "whistle") { for (const w of [0, 0.02]) tone(2350 + w * 4000, 2280, 0.42, 0.07, "square", w); }
   else if (cue === "kick") { tone(170, 50, 0.16, 0.9); burst(800, 0.08, 1); }
   else if (cue === "score") { roar(0.55, 2.6); [0, 0.14, 0.28, 0.5].forEach((w, i) => { for (const m of [1, 1.26, 1.5]) tone([262, 262, 330, 392][i] * m, [262, 262, 330, 392][i] * m, i === 3 ? 0.9 : 0.16, 0.05, "sawtooth", w); }); }
