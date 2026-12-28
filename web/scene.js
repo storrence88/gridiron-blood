@@ -45,7 +45,7 @@ export class Stage {
     this.tags = THROW_KEYS.map(([key, slot]) => { const s = badge(key, "#fffdf4", "#14181d"); s.slot = slot; scene.add(s); return s; });
     this.routes = new THREE.Group(); scene.add(this.routes);
     this.aimLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 26), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.55, depthWrite: false })); this.aimLine.geometry.translate(0, 13, 0); this.aimLine.rotation.order = "YXZ"; scene.add(this.aimLine);
-    this.focus = new THREE.Vector3(); this.eye = new THREE.Vector3(0, 30, 40); this.look = new THREE.Vector3(); this.high = false; this.turn = 1; this.cheer = 0; this.time = 0;
+    this.focus = new THREE.Vector3(); this.eye = new THREE.Vector3(0, 30, 40); this.look = new THREE.Vector3(); this.tilt = new THREE.Vector3(); this.high = false; this.turn = 1; this.cheer = 0; this.time = 0;
     this.p = new THREE.Vector3(); this.q = new THREE.Vector3();
   }
 
@@ -111,6 +111,21 @@ export class Stage {
   }
 
   snapCamera() { this.cut = true; }
+
+  /** Between plays: if the men are walking back, the camera glides back with them. If they're somewhere new, the picture dissolves. */
+  regroup(was, v) {
+    let far = 0; for (let i = 0; i < 22; i++) { const b = HEAD + i * MAN; far = Math.max(far, Math.abs(v[b] - was[b]), Math.abs(v[b + 1] - was[b + 1])); }
+    if (far < 3) return;
+    this.dissolve(); this.snapCamera(); for (const f of this.figures) { f.stop(); f.fresh = true; f.lying = false; }
+  }
+
+  /** Lays the last picture over the view and fades it out. */
+  dissolve() {
+    const from = this.renderer.domElement, veil = this.veil ??= document.getElementById("veil"); this.draw();
+    veil.width = from.width; veil.height = from.height; veil.getContext("2d").drawImage(from, 0, 0);
+    veil.getAnimations().forEach((a) => a.cancel()); veil.hidden = false;
+    veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 650, easing: "ease-in-out" }).onfinish = () => { veil.hidden = true; };
+  }
 
   render(dt, was, v, mix) {
     this.time += dt;
@@ -275,7 +290,7 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
   aimCamera(dt, v, live, flow, holder, human, poss) {
     const kind = v[S.kind], kick = kind !== Kind.Scrimmage, fg = kind === Kind.FieldGoal, phase = v[S.phase];
     // It only changes ends between plays, never while one is going on.
-    if (phase < Phase.Live) { const turn = poss === 1 && (!kick || fg) ? -1 : 1; if (turn !== this.turn) { this.turn = turn; this.cut = true; } }
+    if (phase < Phase.Live) { const turn = poss === 1 && (!kick || fg) ? -1 : 1; if (turn !== this.turn) { if (!this.cut) this.dissolve(); this.turn = turn; this.cut = true; } }
     const turn = this.turn, defending = human !== NONE && human !== poss;
     let fx = v[S.bx], fy = v[S.by], back = 21, up = 11, ahead = 9;
     let sway = 0.82;
@@ -304,12 +319,25 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
     if (this.high) { up *= 2.1; back *= 1.25; ahead -= 3; }
     if (this.camera.aspect < 1) { back *= 1.25; up *= 1.2; }
     const cut = this.cut; this.cut = false;
-    this.focus.lerp(at(fx, MID + (fy - MID) * sway, 0, this.p), cut ? 1 : 1 - Math.exp(-dt * (live ? 5 : 3)));
+    // Springs, so it eases into a move as well as out of one. Slower between plays.
+    const calm = phase === Phase.Dead ? 0.34 : live ? 0.2 : 0.7;
+    this.calm = cut ? calm : (this.calm ?? calm) + (calm - (this.calm ?? calm)) * Math.min(1, dt * 4);
+    this.ease(this.focus, at(fx, MID + (fy - MID) * sway, 0, this.p), "focus", this.calm, dt, cut);
     this.q.copy(this.focus); this.q.y = up; this.q.z = Math.max(-75, Math.min(75, this.q.z + back * turn)); this.q.x *= 0.92;
-    this.eye.lerp(this.q, cut ? 1 : 1 - Math.exp(-dt * 6));
-    this.look.copy(this.focus); this.look.y = fg && live ? Math.min(v[S.bz] * 0.6, 6) : 0.8; this.look.z -= ahead * turn;
+    this.ease(this.eye, this.q, "eye", this.calm * 0.85, dt, cut);
+    // Where it looks, measured from the focus: how far past it, and how high.
+    this.p.set(0, fg && live ? Math.min(v[S.bz] * 0.6, 6) : 0.8, -ahead * turn);
+    this.ease(this.tilt, this.p, "tilt", this.calm * 1.1, dt, cut); this.look.copy(this.focus).add(this.tilt);
     this.camera.position.copy(this.eye); this.camera.lookAt(this.look);
     this.place.near.visible = this.eye.z < 59; this.place.far.visible = this.eye.z > -59;
+  }
+
+  /** Moves `point` toward `goal` on a critically damped spring that takes about `time` seconds. */
+  ease(point, goal, name, time, dt, cut) {
+    const speed = (this.speeds ??= {})[name] ??= new THREE.Vector3();
+    if (cut) { point.copy(goal); speed.set(0, 0, 0); return; }
+    const w = 2 / time, x = w * dt, k = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+    for (const a of ["x", "y", "z"]) { const off = point[a] - goal[a], t = (speed[a] + w * off) * dt; speed[a] = (speed[a] - w * t) * k; point[a] = goal[a] + (off + t) * k; }
   }
 
   /** Draws fewer pixels on a computer that can't keep up, and never goes back and forth about it. */

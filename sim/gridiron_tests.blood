@@ -312,3 +312,21 @@ test "the widest defender stays outside a runner who is headed for the sideline"
         assert g.men[15].y > g.men[1].y
     }
 }
+
+test "between plays the men walk back instead of jumping, and are set for the snap" {
+    let g = at_forty(11, 0, 1)
+    let jumps: u64 = 0
+    let late: u64 = 0
+    for _ in 0..3600 {
+        let was = g.men
+        let phase = g.phase
+        g.tick(0, 0.0, 0.0)
+        if g.poss != 0 || g.kind != .Scrimmage || g.down == 4 { break }
+        for i in 0..22 {
+            if phase == .PreSnap && g.phase == .Live && gap(was[i].x, was[i].y, was[i].ax, was[i].ay) > 0.6 { late += 1 }
+            if gap(was[i].x, was[i].y, g.men[i].x, g.men[i].y) > 0.8 { jumps += 1 }
+        }
+    }
+    assert jumps == 0
+    assert late == 0
+}

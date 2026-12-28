@@ -89,6 +89,8 @@ pub fn Game.call(mut g: Game, side: u64, play: u64) {
         g.clock = std.f64.max(g.clock - burn * g.quarter_len / 900.0 * 2.0, 0.0)
     }
     g.line_up()
+    // The kicking teams come on.
+    if g.kind != .Scrimmage { g.gather() }
     g.controlled = if g.human == NONE { NONE } else if g.human == g.poss { g.poss * 11 } else { g.human * 11 + 5 }
     g.phase = .PreSnap
     g.t = 0.0
@@ -132,6 +134,7 @@ priv fn Game.snap(mut g: Game) {
         }
         g.tally[g.poss].plays += 1
     }
+    for i in 0..22 { g.men[i].down = 0.0 }
     g.assign()
     g.phase = .Live
     if g.kind == .Scrimmage {
@@ -141,6 +144,47 @@ priv fn Game.snap(mut g: Game) {
         g.cue(.Snap)
     } else {
         g.strike()
+    }
+}
+
+/// One step toward his spot, once he's on his feet.
+priv fn Game.stroll(g: Game, from: Man, speed: f64) -> Man {
+    let m = from
+    m.down = std.f64.max(m.down - TICK, 0.0)
+    if m.down > 0.0 && (g.phase == .PlayCall || g.t < 0.6) { return m }
+    m.down = 0.0
+    let far = gap(m.x, m.y, m.ax, m.ay)
+    if far <= speed * TICK {
+        m.x = m.ax
+        m.y = m.ay
+        m.vx = 0.0
+        m.vy = 0.0
+        return m
+    }
+    m.vx += ((m.ax - m.x) / far * speed - m.vx) * 0.2
+    m.vy += ((m.ay - m.y) / far * speed - m.vy) * 0.2
+    m.x += m.vx * TICK
+    m.y += m.vy * TICK
+    m
+}
+
+/// Whether everyone is where the play wants him.
+priv fn Game.set(g: Game) -> bool {
+    for i in 0..22 {
+        if i != g.controlled && gap(g.men[i].x, g.men[i].y, g.men[i].ax, g.men[i].ay) > 0.3 { return false }
+    }
+    true
+}
+
+/// Between plays, everyone jogs back to where the next one starts.
+priv fn Game.regroup(mut g: Game) {
+    for i in 0..22 {
+        let m = g.men[i]
+        let far = gap(m.x, m.y, m.ax, m.ay)
+        m = g.stroll(m, clamp(far * 1.3, 1.6, 7.0))
+        let front = if side_of(i) == g.poss { dir(g.poss) } else { -dir(g.poss) }
+        m.face = if std.f64.hypot(m.vx, m.vy) > 1.0 { std.f64.atan2(m.vy, m.vx) } else if front > 0.0 { 0.0 } else { std.f64.PI }
+        g.men[i] = m
     }
 }
 
@@ -154,19 +198,8 @@ priv fn Game.pre_snap(mut g: Game) {
             m.x += m.vx * TICK
             m.y = clamp(m.y + m.vy * TICK, 0.5, WIDTH - 0.5)
         } else {
-            let far = gap(m.x, m.y, m.ax, m.ay)
-            let v = std.f64.max(9.0, far * 2.2)
-            if far <= v * TICK {
-                m.x = m.ax
-                m.y = m.ay
-                m.vx = 0.0
-                m.vy = 0.0
-            } else {
-                m.vx = (m.ax - m.x) / far * v
-                m.vy = (m.ay - m.y) / far * v
-                m.x += m.vx * TICK
-                m.y += m.vy * TICK
-            }
+            // Everyone is set a second and a half after the call, however far he has to come.
+            m = g.stroll(m, std.f64.max(5.0, gap(m.x, m.y, m.ax, m.ay) / std.f64.max(1.35 - g.t, 0.12)))
         }
         let front = if side_of(i) == g.poss { dir(g.poss) } else { -dir(g.poss) }
         m.face = if std.f64.hypot(m.vx, m.vy) > 1.0 { std.f64.atan2(m.vy, m.vx) } else if front > 0.0 { 0.0 } else { std.f64.PI }
@@ -187,8 +220,8 @@ priv fn Game.pre_snap(mut g: Game) {
         return
     }
     if g.auto(g.poss) {
-        if g.t > g.snap_delay { g.snap() }
-    } else if g.hit(ACTION) && g.t > 0.7 {
+        if g.t > g.snap_delay && (g.set() || g.t > 4.0) { g.snap() }
+    } else if g.hit(ACTION) && g.t > 0.7 && (g.set() || g.t > 2.5) {
         g.snap()
     } else if g.play_clock <= 0.0 {
         g.dead_ball_foul(.DelayOfGame, g.poss)
@@ -369,6 +402,9 @@ priv fn Game.enforce(mut g: Game) {
 priv fn Game.settle(mut g: Game) {
     let d = dir(g.poss)
     let was_try = g.trying
+    let was = g.poss
+    let plain = g.kind == .Scrimmage
+    let before = g.men
     g.next = .Scrimmage
     if g.end_y > 0.0 && g.outcome != .Incomplete && !g.foul_accepted { g.spot_y = clamp(g.end_y, 23.58, 29.75) }
     if g.foul_accepted {
@@ -442,6 +478,19 @@ priv fn Game.settle(mut g: Game) {
         return
     }
     g.huddle()
+    // The same men line up again, so they walk back instead of just appearing there.
+    if !plain || g.kind != .Scrimmage || g.poss != was { return }
+    for i in 0..22 {
+        if gap(before[i].x, before[i].y, g.men[i].ax, g.men[i].ay) > 38.0 { return }
+    }
+    for i in 0..22 {
+        g.men[i].x = before[i].x
+        g.men[i].y = before[i].y
+        g.men[i].vx = before[i].vx
+        g.men[i].vy = before[i].vy
+        g.men[i].face = before[i].face
+        g.men[i].down = before[i].down
+    }
 }
 
 priv fn Game.finish(mut g: Game) {
@@ -558,6 +607,7 @@ pub fn Game.tick(mut g: Game, buttons: u32, stick_x: f64, stick_y: f64) {
     match g.phase {
         .PlayCall => {
             g.play_clock -= TICK
+            g.regroup()
             g.play_call()
         }
         .PreSnap => {

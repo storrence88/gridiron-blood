@@ -159,3 +159,25 @@ pub fn api_diagram(mut scratch: Game, defense: u32, play: u32, mut out: [f64]) {
 /// Yards right of the ball where a run aims.
 @export("gb_lane")
 pub fn api_lane(play: u32) -> f64 { PLAYS[play.to_u64() % PLAY_COUNT].lane }
+
+/// Runs one play from a side's own 35 with both calls fixed, for `tools/scout.mjs`.
+/// Writes the yards gained, whether the ball was lost, and whether the play was flagged.
+@export("gb_scout")
+pub fn api_scout(mut scratch: Game, seed: u32, off: u32, def: u32, mut out: [f64]) {
+    let g = new_game(seed.to_u64() * 2654435761 + 7, NONE, 1, 5.0, seed.to_u64() % 8, (seed.to_u64() / 8) % 8)
+    g.poss = 0
+    g.next = .Scrimmage
+    g.los = 45.0
+    g.first = 55.0
+    g.huddle()
+    g.call(0, off.to_u64())
+    g.call(1, def.to_u64())
+    for _ in 0..2400 {
+        if g.phase == .Dead { break }
+        g.tick(0, 0.0, 0.0)
+    }
+    out[0] = g.gain.to_f64()
+    out[1] = flag(g.end_side != 0)
+    out[2] = flag(g.foul != .Clean)
+    scratch = g
+}

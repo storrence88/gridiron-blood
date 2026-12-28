@@ -40,7 +40,6 @@ priv fn Game.suit_up(mut g: Game) {
         m.lock = NONE
         m.free = 0.0
         m.cool = 0.0
-        m.down = 0.0
         m.burst = 0.0
         m.diving = false
         m.bout = 0.0
@@ -185,6 +184,7 @@ pub fn Game.gather(mut g: Game) {
         g.men[i].y = g.men[i].ay
         g.men[i].vx = 0.0
         g.men[i].vy = 0.0
+        g.men[i].down = 0.0
         g.men[i].face = if side_of(i) == g.poss { dir(g.poss) } else { -dir(g.poss) }
     }
 }

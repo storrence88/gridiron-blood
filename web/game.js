@@ -72,7 +72,8 @@ function tick(input) {
   // The lines meet a moment after the snap.
   if (now[S.phase] === Phase.Live && now[S.kind] === Kind.Scrimmage && now[S.t] >= 0.22 && was[S.t] < 0.22) sound.play("pads");
   const p = now[S.phase]; if (p === lastPhase) return; lastPhase = p;
-  if (p === Phase.PlayCall || (p === Phase.PreSnap && now[S.kind] === Kind.Kickoff)) { stage.snapCamera(); was.set(now); store.set(SAVE, { setup, state: sim.save() }); }
+  if (p === Phase.PlayCall || (p === Phase.PreSnap && now[S.kind] !== Kind.Scrimmage)) { stage.regroup(was, now); was.set(now); }
+  if (p === Phase.PlayCall || (p === Phase.PreSnap && now[S.kind] === Kind.Kickoff)) { store.set(SAVE, { setup, state: sim.save() }); }
   const mine = setup.human === now[S.poss], call = now[S.offCall];
   stage.showRoutes(p === Phase.PreSnap && mine && now[S.kind] === Kind.Scrimmage && passes(call) ? sim.diagram(false, call) : null, now);
   if (p === Phase.Final) setTimeout(finish, 900);

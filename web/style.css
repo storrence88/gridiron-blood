@@ -5,6 +5,7 @@
 html, body { height: 100%; }
 body { overflow: hidden; background: #a9c9dd; color: var(--ink); font: 500 16px/1.4 Barlow, system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#veil { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; } #veil[hidden] { display: none; }
 button, summary, label { cursor: pointer; }
 button { font: inherit; font-weight: 700; color: inherit; border: 0; min-height: 44px; padding: 8px 18px; border-radius: 6px; background: #dfd8c2; }
 button:hover:not(:disabled) { filter: brightness(1.07); }
@@ -33,6 +34,9 @@ kbd { font: 700 13px/1 Barlow, sans-serif; display: inline-block; padding: 4px 7
 
 /* The call sheet is a coach's laminated card. */
 #sheet { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(1180px, 98vw); padding: 10px 14px 14px; background: var(--paper); border-radius: 12px; box-shadow: 0 0 0 5px #ffffff66, 0 14px 40px #0007; display: grid; grid-template-columns: auto auto 1fr; column-gap: 18px; align-items: center; }
+@keyframes rise { from { opacity: 0; translate: 0 40px; } }
+#sheet:not([hidden]) { animation: rise 0.4s 0.35s ease-out backwards; }
+@media (prefers-reduced-motion: reduce) { #sheet:not([hidden]) { animation: none; } }
 #sheet h2 { font: 900 30px/1.1 var(--big); } #sheet p { font-weight: 600; } #cards { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 7px; margin-top: 8px; }
 #sheet.d #cards { grid-template-columns: repeat(5, minmax(0, 1fr)); max-width: 860px; }
 #tabs { display: flex; gap: 5px; } .tab { font: 800 17px/1 var(--big); padding: 7px 12px; color: var(--k); background: none; border-radius: 5px; box-shadow: inset 0 0 0 2px var(--k); } .tab.on { color: #fff; background: var(--k); }
