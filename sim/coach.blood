@@ -2,70 +2,273 @@ namespace gridiron
 
 // The computer's decisions: which play to call, and where to throw.
 
-priv fn Game.pick(mut g: Game, from: [u64]) -> u64 {
-    let n = from.len()
-    let k = (g.rand() * n.to_f64()).to_u64()
-    from[if k >= n { n - 1 } else { k }]
-}
-
-const RUNS: [u64; 14] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 0, 3, 6]
-const SHORT: [u64; 11] = [12, 13, 16, 17, 19, 20, 21, 23, 26, 27, 13]
-const LONG: [u64; 7] = [14, 15, 18, 21, 22, 24, 25]
-const MIXED: [u64; 16] = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
-const COVERS: [u64; 10] = [0, 0, 1, 1, 2, 2, 7, 7, 8, 12]
-const BLITZES: [u64; 5] = [3, 4, 9, 10, 11]
-
-pub fn Game.lead_of(g: Game, side: u64) -> i32 { g.score[side] - g.score[other(side)] }
-
 /// Yards left to the goal line, and to a first down.
 pub fn Game.to_goal(g: Game) -> f64 { 100.0 - yards_out(g.poss, g.los) }
 
 pub fn Game.to_go(g: Game) -> f64 { dir(g.poss) * (g.first - g.los) }
 
-priv fn Game.half_ending(g: Game) -> bool { g.quarter == 2 || g.quarter >= 4 }
+pub fn Game.lead_of(g: Game, side: u64) -> i32 { g.score[side] - g.score[other(side)] }
+
+// What it learns. Each side has a `Book` of what it has called lately, and the other
+// side's coach reads it. `matchups.blood` says how each play does against each defense.
+
+const FIRST_RUNS: f64 = 12.0
+const PASS_COUNT: f64 = 16.0
+/// How much a coach makes of what he has seen, by level.
+const KEEN: [f64; 3] = [0.25, 0.7, 1.0]
+/// How loosely he picks among good calls, in yards. Lower is stricter.
+const LOOSE: [f64; 3] = [4.0, 2.2, 1.5]
+
+priv fn Game.keen(g: Game) -> f64 { KEEN[if g.level > 2 { 2 } else { g.level }] }
+
+/// 0 for an ordinary down, 1 for short yardage, 2 for a passing down.
+priv fn Game.need(g: Game) -> u64 {
+    let togo = g.to_go()
+    if togo < 3.0 || g.to_goal() < 5.0 { return 1 }
+    if (g.down >= 3 && togo > 4.5) || (g.down == 2 && togo > 9.0) { return 2 }
+    0
+}
+
+/// What a play is worth against a defense right now, in yards or something like them.
+priv fn worth(play: u64, shell: u64, need: u64) -> f64 {
+    let yards = WORTH[play][shell].to_f64() * 0.1
+    if need == 1 { return yards * 0.35 + SHORT_OF[play][shell].to_f64() * 0.09 }
+    if need == 2 { return yards * 0.4 + LONG_OF[play][shell].to_f64() * 0.1 }
+    yards
+}
+
+/// Writes down a call and how it went, and lets older ones fade.
+pub fn Game.learn(mut g: Game, yards: f64) {
+    if g.off_call >= SCOUTED { return }
+    let off = g.poss
+    let def = other(off)
+    let need = g.need()
+    let shell = g.def_call % SHELL_COUNT
+    for p in 0..SCOUTED { g.books[off].plays[p] *= 0.93 }
+    for s in 0..SHELL_COUNT { g.books[def].shells[s] *= 0.93 }
+    g.books[off].runs[need] *= 0.9
+    g.books[off].snaps[need] *= 0.9
+    g.books[off].plays[g.off_call] += 1.0
+    g.books[def].shells[shell] += 1.0
+    g.books[off].snaps[need] += 1.0
+    if g.off_call < FIRST_PASS { g.books[off].runs[need] += 1.0 }
+    let better = clamp(yards, -10.0, 25.0) - WORTH[g.off_call][shell].to_f64() * 0.1
+    g.books[off].play_form[g.off_call] += (better - g.books[off].play_form[g.off_call]) * 0.25
+    g.books[def].shell_form[shell] += (-better - g.books[def].shell_form[shell]) * 0.2
+}
+
+/// How likely the offense is to run, from the situation and from what it has done in it.
+pub fn Game.run_share(g: Game) -> f64 {
+    let need = g.need()
+    let usual: f64 = if need == 1 { 0.62 } else if need == 2 { 0.16 } else { 0.47 }
+    let trust = 3.0 / g.keen()
+    let b = g.books[g.poss]
+    (usual * trust + b.runs[need]) / (trust + b.snaps[need])
+}
+
+/// The chance the offense calls each play.
+priv fn Game.expect_plays(g: Game) -> [f64; 28] {
+    let b = g.books[g.poss]
+    let trust = 3.5 / g.keen()
+    let runs: f64 = trust
+    let throws: f64 = trust
+    for p in 0..SCOUTED { if p < FIRST_PASS { runs += b.plays[p] } else { throws += b.plays[p] } }
+    let share = g.run_share()
+    let out = [0.0f64; 28]
+    for p in 0..SCOUTED {
+        out[p] = if p < FIRST_PASS { share * (trust / FIRST_RUNS + b.plays[p]) / runs } else { (1.0 - share) * (trust / PASS_COUNT + b.plays[p]) / throws }
+    }
+    out
+}
+
+/// The chance the defense calls each of its own.
+priv fn Game.expect_shells(g: Game) -> [f64; 13] {
+    let b = g.books[other(g.poss)]
+    let trust = 3.5 / g.keen()
+    let sum: f64 = trust
+    for s in 0..SHELL_COUNT { sum += b.shells[s] }
+    let out = [0.0f64; 13]
+    for s in 0..SHELL_COUNT { out[s] = (trust / SHELL_COUNT.to_f64() + b.shells[s]) / sum }
+    out
+}
+
+/// Picks one of `n` calls from `from` up. The better its score, the likelier it is.
+priv fn Game.draw(mut g: Game, scores: [f64; 28], from: u64, n: u64) -> u64 {
+    let loose = LOOSE[if g.level > 2 { 2 } else { g.level }]
+    let top: f64 = -1000.0
+    for k in from..(from + n) { top = std.f64.max(top, scores[k]) }
+    let sum: f64 = 0.0
+    for k in from..(from + n) { sum += std.f64.exp((scores[k] - top) / loose) }
+    let left = g.rand() * sum
+    for k in from..(from + n) {
+        left -= std.f64.exp((scores[k] - top) / loose)
+        if left <= 0.0 { return k }
+    }
+    from
+}
+
+// The clock. A quarter can be two minutes or five, so everything is counted in snaps.
+
+/// Seconds the offense can let run between plays.
+pub fn Game.stall(g: Game, most: f64) -> f64 { most * g.quarter_len / 450.0 }
+
+/// About how many plays are left in the half at an ordinary pace.
+pub fn Game.snaps_left(g: Game) -> f64 { g.clock / (8.0 + g.stall(10.0)) }
+
+/// Behind, or tied with the ball, with time running out.
+pub fn Game.hurried(g: Game, side: u64) -> bool {
+    let lead = g.lead_of(side)
+    if g.quarter == 2 { return side == g.poss && g.snaps_left() < 6.0 && g.to_goal() < 78.0 }
+    if g.quarter != 4 || lead > 0 || (lead == 0 && side != g.poss) { return false }
+    let scores: f64 = if lead >= -8 { 1.0 } else if lead >= -16 { 2.0 } else { 3.0 }
+    g.snaps_left() < 3.0 + scores * 5.0
+}
+
+/// Ahead late, and glad to see the clock run.
+pub fn Game.nursing(g: Game, side: u64) -> bool { g.quarter == 4 && g.lead_of(side) > 0 && g.snaps_left() < 11.0 }
+
+/// Whether kneeling from here runs out the clock, whatever timeouts the other side has.
+priv fn Game.can_kneel(g: Game) -> bool {
+    if g.quarter != 4 || g.lead_of(g.poss) <= 0 { return false }
+    let snaps = (5 - g.down).to_f64()
+    let stopped = g.timeouts[other(g.poss)].to_f64()
+    g.clock < snaps * 5.5 + std.f64.max(snaps - 1.0 - stopped, 0.0) * g.stall(21.0)
+}
+
+/// Whether a computer coach should stop the clock now.
+pub fn Game.wants_timeout(g: Game, side: u64) -> bool {
+    if !g.running || g.timeouts[side] <= 0 || g.trying || !g.hurried(side) { return false }
+    // On defense, every second the other side can burn is worth saving.
+    if side != g.poss { return g.lead_of(side) >= -16 && g.clock > 4.0 }
+    // On offense, hurrying is cheaper, until the very end.
+    g.clock < 14.0 || (g.clock < 34.0 && g.timeouts[side] > 1)
+}
+
+// Fourth down.
+
+/// Points a possession is worth from here, by yards to the goal line.
+priv fn points(yards: f64) -> f64 { 5.6 - 0.062 * clamp(yards, 0.0, 99.0) }
+
+priv fn kick_odds(yards: f64) -> f64 { if yards > 40.0 { 0.0 } else { clamp(1.0 - std.f64.max(yards - 21.0, 0.0) * 0.025, 0.0, 0.97) } }
+
+/// Weighs going for it, kicking and punting. Returns a kick, a punt, or `NONE` to go for it.
+priv fn Game.fourth_down(mut g: Game) -> u64 {
+    let yards = g.to_goal()
+    let togo = g.to_go()
+    let lead = g.lead_of(g.poss)
+    if g.hurried(g.poss) && g.quarter == 4 && lead < 0 {
+        // There may not be another chance. A field goal has to tie it or leave time for the ball back.
+        if yards <= 38.0 && (lead >= -3 || (lead >= -11 && lead < -8 && g.snaps_left() > 4.0)) { return CALL_KICK }
+        if g.snaps_left() < 7.0 || lead < -8 || togo < 4.0 { return NONE }
+    }
+    let make = clamp(0.78 - 0.04 * (togo - 1.0), 0.12, 0.78)
+    let care: f64 = (if g.level == 0 { 2.2 } else if g.level == 1 { 1.7 } else { 1.3 }) + (if g.nursing(g.poss) { 0.6 } else { 0.0 })
+    let going = make * points(yards - togo - 2.0) - (1.0 - make) * points(100.0 - yards) - care - 0.06 * std.f64.max(yards - 55.0, 0.0) + g.wobble() * 0.2
+    let good = kick_odds(yards)
+    let kicking = if good <= 0.0 { -100.0 } else { good * (3.0 - points(70.0)) - (1.0 - good) * points(93.0 - yards) }
+    let away = -points(std.f64.min(80.0, 140.0 - yards))
+    if going > kicking && going > away { return NONE }
+    if kicking > away { CALL_KICK } else { CALL_PUNT }
+}
 
 pub fn Game.call_offense(mut g: Game) -> u64 {
     let lead = g.lead_of(g.poss)
+    let need = g.need()
     if g.trying {
-        let two = g.quarter >= 4 && (lead == -2 || lead == 1 || lead == -5 || lead == 5)
-        if two { return g.pick(SHORT) }
-        return CALL_KICK
+        // The scores where one more point changes what the next score does.
+        let two = (g.quarter >= 4 || (g.quarter == 3 && g.level == 2)) && (lead == -10 || lead == -5 || lead == -2 || lead == 1 || lead == 5 || lead == 12)
+        if !two { return CALL_KICK }
     }
     let yards = g.to_goal()
     let togo = g.to_go()
-    let late = g.quarter >= 4 && g.clock < 150.0
-    if g.quarter == 4 && lead > 0 && g.clock < 26.0 * (5 - g.down).to_f64() { return CALL_KNEEL }
-    if g.half_ending() && g.clock < 8.0 && yards < 40.0 && lead <= 0 && lead >= -3 { return CALL_KICK }
-    if g.quarter == 2 && g.clock < 8.0 && yards < 40.0 { return CALL_KICK }
-    if g.quarter == 5 && yards < 30.0 && g.down >= 2 { return CALL_KICK }
-    if g.down == 4 {
-        let desperate = late && lead < 0 && (lead < -3 || yards > 38.0)
-        let bold = togo < 1.6 && yards < 55.0 && g.chance(0.45)
-        if !desperate && !bold {
-            return if yards <= 38.0 { CALL_KICK } else { CALL_PUNT }
+    let hurry = g.hurried(g.poss)
+    let nurse = g.nursing(g.poss)
+    if !g.trying {
+        if g.can_kneel() { return CALL_KNEEL }
+        // Take the points while there's still time to kick.
+        let last = g.clock < (if g.running && g.timeouts[g.poss] == 0 { 12.0 } else { 7.0 })
+        if last && yards < 40.0 && (g.quarter == 2 || (g.quarter == 4 && lead <= 0 && lead >= -3)) { return CALL_KICK }
+        if g.quarter == 5 && yards < 30.0 && g.down >= 2 { return CALL_KICK }
+        if g.down == 4 {
+            let c = g.fourth_down()
+            if c != NONE { return c }
         }
+        if togo < 1.2 && g.chance(0.3) { return CALL_SNEAK }
     }
-    if togo < 1.2 && g.chance(0.35) { return CALL_SNEAK }
+    // How each play figures to do against the defenses this opponent likes.
+    let odds = g.expect_shells()
+    let b = g.books[g.poss]
+    let scores = [0.0f64; 28]
+    let tilt: f64 = 0.0
+    for p in 0..SCOUTED {
+        let v: f64 = 0.0
+        let plain: f64 = 0.0
+        for s in 0..SHELL_COUNT {
+            let w = worth(p, s, need)
+            v += w * odds[s]
+            plain += w / SHELL_COUNT.to_f64()
+        }
+        tilt += if p < FIRST_PASS { (v - plain) / FIRST_RUNS } else { (plain - v) / PASS_COUNT }
+        let long = LONG_OF[p][1] > 36 && SHORT_OF[p][1] < 62
+        // Nothing deep near the goal line, and nothing too often.
+        scores[p] = v + g.keen() * b.play_form[p] * 0.35 - b.plays[p] * 0.8 - (if long && yards < 14.0 { 5.0 } else { 0.0 })
+        if hurry && (p == 13 || p == 18 || p == 21) { scores[p] += 1.0 }
+    }
+    scores[CALL_SNEAK] = -100.0
     let p: f64 = 0.54
     if g.down == 3 && togo > 5.0 { p = 0.88 }
     if g.down >= 3 && togo < 2.5 { p = 0.35 }
     if g.down == 2 && togo > 8.0 { p = 0.68 }
-    if late && lead < 0 { p = 0.92 }
-    if late && lead > 0 { p = 0.22 }
-    if !g.chance(p) { return g.pick(RUNS) }
-    if yards < 12.0 { return g.pick(SHORT) }
-    if togo > 9.0 && g.down >= 2 { return g.pick(LONG) }
-    if togo < 5.0 { return g.pick(SHORT) }
-    g.pick(MIXED)
+    if hurry { p = 0.9 }
+    if nurse { p = if g.down == 3 && togo > 6.0 { 0.6 } else { 0.2 } }
+    p = clamp(p - tilt * g.keen() * 0.14, 0.12, 0.94)
+    if g.chance(p) { g.draw(scores, FIRST_PASS, 16) } else { g.draw(scores, 0, 12) }
 }
 
 pub fn Game.call_defense(mut g: Game) -> u64 {
     let togo = g.to_go()
-    if (togo < 2.0 || g.to_goal() < 4.0) && g.chance(0.6) { return 5 }
-    if (togo > 14.0 || (g.half_ending() && g.clock < 25.0 && g.to_goal() > 35.0)) && g.chance(0.5) { return 6 }
-    // Send more on passing downs, and against a backed-up offense.
-    let heat: f64 = if g.down == 3 && togo > 4.0 { 0.38 } else { 0.24 }
-    if g.chance(heat) { g.pick(BLITZES) } else { g.pick(COVERS) }
+    let need = g.need()
+    let odds = g.expect_plays()
+    let b = g.books[other(g.poss)]
+    let scores = [0.0f64; 28]
+    let ending = (g.quarter == 2 || g.quarter == 4) && g.clock < 22.0 && g.to_goal() > 35.0
+    for s in 0..SHELL_COUNT {
+        let v: f64 = 0.0
+        for p in 0..SCOUTED { v -= worth(p, s, need) * odds[p] }
+        scores[s] = v + g.keen() * b.shell_form[s] * 0.35 - b.shells[s] * 0.5
+    }
+    scores[5] += if togo < 2.0 || g.to_goal() < 4.0 { 1.5 } else { -1.2 }
+    scores[6] += if ending { 5.0 } else if togo > 14.0 { 0.0 } else { -3.0 }
+    // Somebody who only needs to run out the clock is going to run.
+    if g.nursing(g.poss) {
+        scores[5] += 1.5
+        scores[3] += 1.0
+    }
+    g.draw(scores, 0, SHELL_COUNT)
+}
+
+/// How far a computer defense leans before the snap: toward the run or the pass, toward one side, and toward one receiver.
+pub fn Game.lean(mut g: Game) {
+    g.stack = 0.0
+    g.tilt = 0.0
+    g.key = 0
+    if !g.auto(other(g.poss)) || g.kind != .Scrimmage { return }
+    let b = g.books[g.poss]
+    g.stack = clamp((g.run_share() - 0.45) * 2.4, -1.0, 1.0) * g.keen()
+    let sum: f64 = 2.0
+    let side: f64 = 0.0
+    for p in 0..FIRST_PASS {
+        sum += b.plays[p]
+        side += b.plays[p] * clamp(PLAYS[p].lane / 5.0, -1.0, 1.0)
+    }
+    g.tilt = side / sum * g.keen()
+    let thrown: f64 = 0.0
+    let most: u64 = 1
+    for s in 1..6 {
+        thrown += b.throws[s]
+        if b.throws[s] > b.throws[most] { most = s }
+    }
+    if thrown > 2.2 / g.keen() && b.throws[most] > thrown * 0.42 { g.key = most }
 }
 
 /// The computer quarterback looks over his receivers and throws, runs or bails out.
@@ -110,7 +313,7 @@ pub fn Game.read_field(mut g: Game) {
         let far = gap(q.x, q.y, p.x, p.y)
         let worth = std.f64.min(open, 5.0) + clamp(depth, -4.0, 14.0) * 0.08 - std.f64.max(far - 17.0, 0.0) * 0.13
         let enough: f64 = if g.down >= 3 && depth < g.to_go() - 0.5 { -0.9 } else { 0.0 }
-        if s == favorite { worth += 1.9 }
+        if s == favorite { worth += 3.0 }
         if worth + enough > top {
             top = worth + enough
             best = i

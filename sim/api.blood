@@ -5,12 +5,14 @@ namespace gridiron
 /// Doubles in a view: a header, then `VIEW_MAN` for each of the 22 men.
 const VIEW_HEAD: u64 = 80
 const VIEW_MAN: u64 = 11
+/// After the men: what the computer coach thinks, for the call sheet.
+const VIEW_COACH: u64 = 322
 
 @export("gb_game_size")
 pub fn api_game_size() -> u32 { std.mem.size_of<Game>().to_u32() }
 
 @export("gb_view_len")
-pub fn api_view_len() -> u32 { (VIEW_HEAD + VIEW_MAN * 22).to_u32() }
+pub fn api_view_len() -> u32 { (VIEW_COACH + 5).to_u32() }
 
 /// `human` is 0 or 1 for the side the person plays, or 99 to watch the computer play itself.
 @export("gb_start")
@@ -121,6 +123,16 @@ pub fn api_view(g: Game, mut out: [f64]) {
         // One more than the carrier he is hanging on to, or zero.
         out[b + 10] = if m.grab != NONE { m.grab.to_f64() + 1.0 } else { 0.0 }
     }
+    out[VIEW_COACH] = g.stack
+    out[VIEW_COACH + 1] = g.tilt
+    out[VIEW_COACH + 2] = g.key.to_f64()
+    // How much of what the person calls on defense lately is a blitz, and how much is man to man.
+    let b = g.books[if g.human == NONE { 0 } else { g.human }].shells
+    let sum: f64 = 0.0
+    for s in 0..SHELL_COUNT { sum += b[s] }
+    let enough: f64 = if sum > 3.0 { 1.0 / sum } else { 0.0 }
+    out[VIEW_COACH + 3] = (b[3] + b[4] + b[9] + b[10] + b[11]) * enough
+    out[VIEW_COACH + 4] = (b[2] + b[5] + b[8]) * enough
 }
 
 /// Describes a call for the play-call cards, one row of eight for each of the

@@ -12,6 +12,7 @@ pub fn new_game(seed: u64, human: u64, level: u64, minutes: f64, home: u64, away
         bout: 0.0, drive: 0.0, surge: 0.0, way: 1.0, help: NONE, feat: 0, feat_t: 0.0, grab: NONE, held: 0.0, fight: 1.0, mark: 0.0
     }
     let zero = Tally { rush: 0, pass: 0, attempts: 0, completions: 0, firsts: 0, turnovers: 0, sacks: 0, flags: 0, carries: 0, plays: 0 }
+    let blank = Book { plays: [0.0; 28], shells: [0.0; 13], play_form: [0.0; 28], shell_form: [0.0; 13], runs: [0.0; 3], snaps: [0.0; 3], throws: [0.0; 6] }
     let g = Game {
         rng: seed ^ 88172645463325252, phase: .PlayCall, kind: .Kickoff, flow: .Pocket, outcome: .Nothing,
         foul: .Clean, next: .Kickoff,
@@ -23,7 +24,8 @@ pub fn new_game(seed: u64, human: u64, level: u64, minutes: f64, home: u64, away
         snap_delay: 2.0, thrown: false, catch_x: 0.0, caught: false, foul_side: 0, foul_spot: 0.0,
         foul_accepted: false, gain: 0, star: NONE, scorer: NONE, was_first: false, meter_stage: 0, meter: 0.0,
         kick_power: 0.0, kick_drift: 0.0, aim: 0.0, stick_x: 0.0, stick_y: 0.0, buttons: 0, pressed: 0,
-        stamina: 1.0, cues: [.Silence; 8], cue_count: 0, end_x: 0.0, end_y: 0.0, end_side: 0
+        stamina: 1.0, cues: [.Silence; 8], cue_count: 0, end_x: 0.0, end_y: 0.0, end_side: 0,
+        books: [blank; 2], stack: 0.0, tilt: 0.0, key: 0
     }
     if g.rng == 0 { g.rng = 1 }
     for _ in 0..8 { let _ = g.rand() }
@@ -65,6 +67,7 @@ pub fn Game.huddle(mut g: Game) {
     g.kind = .Scrimmage
     g.off_call = 0
     g.def_call = 0
+    g.lean()
     g.line_up()
     g.gather()
     g.phase = .PlayCall
@@ -83,11 +86,10 @@ pub fn Game.call(mut g: Game, side: u64, play: u64) {
     if !(g.off_ready && g.def_ready) { return }
     if g.running && g.auto(g.poss) {
         // The computer doesn't make anyone sit through its huddles.
-        let late = g.quarter >= 4 && g.clock < 240.0
-        let lead = g.lead_of(g.poss)
-        let burn: f64 = if late && lead > 0 { 21.0 } else if g.clock < 120.0 && lead <= 0 { 3.0 } else { 10.0 }
-        g.clock = std.f64.max(g.clock - burn * g.quarter_len / 900.0 * 2.0, 0.0)
+        let burn: f64 = if g.nursing(g.poss) { 21.0 } else if g.hurried(g.poss) { 3.0 } else { 10.0 }
+        g.clock = std.f64.max(g.clock - g.stall(burn), 0.0)
     }
+    g.lean()
     g.line_up()
     // The kicking teams come on.
     if g.kind != .Scrimmage { g.gather() }
@@ -305,7 +307,10 @@ pub fn Game.whistle(mut g: Game, out: Outcome, x: f64, y: f64, side: u64) {
         return
     }
     let kept = side == g.poss
-    if g.kind == .Scrimmage && !g.trying { g.keep_book(out, kept) }
+    if g.kind == .Scrimmage && !g.trying {
+        g.keep_book(out, kept)
+        g.learn(if kept { g.gain.to_f64() } else { -10.0 })
+    }
     if g.trying {
         if out == .FieldGoalGood && kept {
             g.score[side] += 1
@@ -524,6 +529,9 @@ priv fn Game.next_quarter(mut g: Game) {
 
 priv fn Game.play_call(mut g: Game) {
     if g.t < 0.35 { return }
+    for side in 0..2 {
+        if g.auto(side) && g.wants_timeout(side) { let _ = g.timeout(side) }
+    }
     if !g.off_ready && g.auto(g.poss) {
         let c = g.call_offense()
         g.call(g.poss, c)
@@ -533,12 +541,6 @@ priv fn Game.play_call(mut g: Game) {
         g.call(other(g.poss), c)
     }
     if g.phase != .PlayCall { return }
-    // Trailing late, the computer stops the clock.
-    for side in 0..2 {
-        if g.auto(side) && g.running && g.half_late() && g.lead_of(side) < 0 && g.chance(0.02) {
-            let _ = g.timeout(side)
-        }
-    }
     if g.play_clock <= 0.0 {
         if !g.off_ready {
             g.dead_ball_foul(.DelayOfGame, g.poss)
@@ -547,8 +549,6 @@ priv fn Game.play_call(mut g: Game) {
         }
     }
 }
-
-priv fn Game.half_late(g: Game) -> bool { (g.quarter == 2 || g.quarter == 4) && g.clock < 100.0 }
 
 /// Advances the game by one sixtieth of a second.
 /// After the whistle: everyone slows down, gets up and walks back to his own side.

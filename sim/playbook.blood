@@ -89,7 +89,7 @@ pub const PLAYS: [Play; 29] = [
     Play { form: .Single, style: .Pass, lane: 0.0, routes: [.Stay, .Hitch, .Hitch, .Out, .Hitch], runner: 1, pull: NONE },
     Play { form: .Shotgun, style: .Pass, lane: 0.0, routes: [.Stay, .Hitch, .Hitch, .Corner, .Corner], runner: 1, pull: NONE },
     Play { form: .Single, style: .Pass, lane: 0.0, routes: [.Wheel, .Post, .Curl, .Drag, .Dig], runner: 1, pull: NONE },
-    Play { form: .Single, style: .Boot, lane: 8.0, routes: [.Stay, .Post, .Comeback, .Cross, .Flat], runner: 1, pull: NONE },
+    Play { form: .Single, style: .Boot, lane: 8.0, routes: [.Stay, .Post, .Comeback, .Dig, .Flat], runner: 1, pull: NONE },
     Play { form: .Pistol, style: .PlayAction, lane: -1.0, routes: [.Stay, .Go, .Post, .Go, .Cross], runner: 1, pull: NONE },
     Play { form: .Trips, style: .Pass, lane: 0.0, routes: [.Stay, .Post, .Dig, .Drag, .Out], runner: 1, pull: NONE },
     Play { form: .Trips, style: .Pass, lane: 0.0, routes: [.Stay, .Go, .Stay, .Bubble, .Stay], runner: 1, pull: NONE },
@@ -98,6 +98,8 @@ pub const PLAYS: [Play; 29] = [
 ]
 
 pub const PLAY_COUNT: u64 = 29
+/// Plays from 0 up to here have rows in `matchups.blood`.
+pub const SCOUTED: u64 = 28
 pub const CALL_SNEAK: u64 = 5
 pub const FIRST_PASS: u64 = 12
 pub const CALL_KNEEL: u64 = 28
@@ -263,7 +265,7 @@ pub fn legs(r: Route) -> Legs {
         .Hitch => Legs { up1: 5.5, in1: 0.0, up2: 4.6, in2: 0.6, settle: true }
         .Wheel => Legs { up1: -0.5, in1: -9.0, up2: 40.0, in2: -14.5, settle: false }
         .Bubble => Legs { up1: -2.0, in1: -2.0, up2: -1.6, in2: -4.5, settle: true }
-        .Cross => Legs { up1: 5.0, in1: 1.5, up2: 8.5, in2: 26.0, settle: false }
+        .Cross => Legs { up1: 4.0, in1: 1.0, up2: 6.5, in2: 26.0, settle: false }
         .Comeback => Legs { up1: 13.5, in1: 0.0, up2: 11.0, in2: -3.5, settle: true }
         .Screen => Legs { up1: -4.0, in1: 1.0, up2: -3.5, in2: -7.0, settle: true }
     }

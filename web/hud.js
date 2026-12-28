@@ -98,7 +98,17 @@ export class Hud {
     let want = this.last[mine ? 0 : 1]; const togoal = 110 - v[S.los];
     if (mine) want = this.trying ? KICK : v[S.down] === 4 ? (togoal <= 38 ? KICK : PUNT) : want >= KNEEL ? 12 : want;
     this.where = this.trying ? "Two yards out for two, or kick for one" : `${downText(v)} at ${spotText(v[S.los], this.setup)}`;
+    const word = this.trying ? "" : this.scouting(v, mine); $("scout").textContent = word; $("scout").hidden = !word;
     this.openTab((mine ? OFFENSE : DEFENSE)[want].kind, want);
+  }
+  /** What the other coach has picked up on, if anything. */
+  scouting(v, mine) {
+    const them = "Their coach";
+    if (!mine) return v[S.blitzes] > 0.5 ? `${them} expects you to blitz` : v[S.mans] > 0.55 ? `${them} expects man to man` : "";
+    const stack = v[S.stack], tilt = v[S.tilt], key = v[S.key];
+    if (key) return `${them} is watching ${this.man(v, v[S.poss] * 11 + key)}`;
+    if (Math.abs(tilt) > 0.4 && stack > -0.2) return `${them} expects you to run ${tilt > 0 ? "right" : "left"}`;
+    return stack > 0.35 ? `${them} is stacking up against the run` : stack < -0.35 ? `${them} is sitting back for the pass` : "";
   }
   /** Shows one section of the call sheet, on a given play or its first one. */
   openTab(kind, want) {

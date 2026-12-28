@@ -26,7 +26,7 @@ priv fn Game.suit_up(mut g: Game) {
         let c = CLUBS[g.club[side]]
         let attack = side == g.poss
         // The computer's side gets a small edge or handicap from the difficulty.
-        let lift: f64 = if g.human == NONE || g.human == side { 0.0 } else { g.level.to_f64() * 0.055 - 0.08 }
+        let lift: f64 = if g.human == NONE || g.human == side { 0.0 } else if g.level == 0 { -0.08 } else if g.level == 1 { -0.04 } else { 0.015 }
         let top = if attack { OFF_TOP[slot] } else { DEF_TOP[slot] }
         let power = if attack { OFF_POWER[slot] } else { DEF_POWER[slot] }
         let skill = if attack { OFF_SKILL[slot] } else { DEF_SKILL[slot] }
@@ -79,6 +79,15 @@ priv fn Game.spots_scrimmage(mut g: Game) {
         g.men[def + over].ay = g.men[atk + 4].ay
     }
     if form == .Empty { g.men[def + 5].ay = g.men[atk + 1].ay }
+    // Then everyone leans the way the coach thinks it's going.
+    let d = dir(g.poss)
+    for s in 4..7 {
+        g.men[def + s].ax -= d * g.stack * 0.7
+        g.men[def + s].ay += d * g.tilt * 1.4
+    }
+    if shell != .Prevent {
+        for s in 9..11 { g.men[def + s].ax -= d * (if g.stack > 0.0 { 3.4 } else { 1.2 }) * g.stack }
+    }
     // A corner who is coming cheats in a little, but not enough to give it away.
     if shell == .CornerFire { g.men[def + 8].ay -= dir(g.poss) * 4.0 }
 }
@@ -324,6 +333,28 @@ priv fn Game.assign_shell(mut g: Game) {
     }
 }
 
+/// Slides the nearest deep man, and the nearest one under him, toward a receiver who keeps getting the ball.
+priv fn Game.crowd(mut g: Game) {
+    if g.key == 0 { return }
+    let r = g.men[g.poss * 11 + g.key]
+    let base = other(g.poss) * 11
+    for deep in 0..2 {
+        let best = NONE
+        let near: f64 = 30.0
+        for s in 4..11 {
+            let m = g.men[base + s]
+            let back = dir(g.poss) * (m.ax - g.los) > 12.0
+            if m.job != .Zone || back != (deep == 1) { continue }
+            let away = std.f64.abs(m.ay - r.y)
+            if away < near {
+                near = away
+                best = base + s
+            }
+        }
+        if best != NONE { g.men[best].ay += (r.y - g.men[best].ay) * 0.5 }
+    }
+}
+
 priv fn Game.assign_route(mut g: Game, i: u64, r: Route) {
     let d = dir(g.poss)
     let l = legs(r)
@@ -366,6 +397,7 @@ pub fn Game.assign(mut g: Game) {
                 g.men[atk + play.runner].job = .Carry
             }
             g.assign_shell()
+            g.crowd()
         }
         .FieldGoal => {
             for s in 0..11 {

@@ -10,6 +10,8 @@ export const FOULS = ["", "False start", "Delay of game", "Offside", "Holding", 
 export const CUES = ["", "snap", "throw", "catch", "hit", "whistle", "kick", "score", "flag", "big", "handoff", "juke"];
 export const Button = { Action: 1, Sprint: 2, Trick: 4, Throw: 8, Lob: 256, Away: 512 };
 export const NONE = 99, HEAD = 80, MAN = 11, WIDTH = 53.33, MID = 26.665;
+/** The size of the first save this version can still read. */
+const OLDEST = 6248;
 const STATS = ["rush", "pass", "attempts", "completions", "firsts", "turnovers", "sacks", "flags", "carries", "plays"];
 
 export async function loadSim() {
@@ -37,8 +39,9 @@ export async function loadSim() {
     save: () => btoa(String.fromCharCode(...new Uint8Array(e.memory.buffer, game, size))),
     restore(text) {
       const b = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-      if (b.length !== size) return false;
-      new Uint8Array(e.memory.buffer, game, size).set(b);
+      // A game saved by an older version is shorter. What it lacks starts at zero, which means "nothing yet".
+      if (b.length > size || b.length < OLDEST) return false;
+      const to = new Uint8Array(e.memory.buffer, game, size); to.fill(0); to.set(b);
       return true;
     },
   };
@@ -53,4 +56,6 @@ export const S = {
   defReady: 22, controlled: 23, gain: 24, star: 25, wasFirst: 26, endSide: 27, foulSide: 28, foulAccepted: 29, meterStage: 30,
   meter: 31, power: 32, aim: 33, stamina: 34, timeouts0: 35, timeouts1: 36, bx: 37, by: 38, bz: 39, bvx: 40, bvy: 41, bvz: 42,
   tx: 43, ty: 44, holder: 45, target: 46, cueCount: 47, cues: 48, caught: 56, thrown: 57, flowT: 78, human: 79,
+  // After the 22 men: how the computer coach leans, and how often the person blitzes or plays man to man.
+  stack: 322, tilt: 323, key: 324, blitzes: 325, mans: 326,
 };

@@ -330,3 +330,72 @@ test "between plays the men walk back instead of jumping, and are set for the sn
     assert jumps == 0
     assert late == 0
 }
+
+/// Late in the fourth quarter, first and ten at a side's own 40, with the clock running.
+fn late(seed: u64, clock: f64, mine: i32, theirs: i32) -> Game {
+    let g = started(seed)
+    g.quarter = 4
+    g.clock = clock
+    g.score = [mine, theirs]
+    g.poss = 0
+    g.next = .Scrimmage
+    g.los = 50.0
+    g.first = 60.0
+    g.huddle()
+    g.running = true
+    g
+}
+
+test "a coach who keeps seeing the same run leans toward it and calls defenses that stop it" {
+    let stout: u64 = 0
+    let before: u64 = 0
+    for seed in 1..60 {
+        let g = at_forty(seed, 0, 0)
+        g.phase = .PlayCall
+        if WORTH[8][g.call_defense()] < 50 { before += 1 }
+        g.off_call = 8
+        for _ in 0..12 { g.learn(6.0) }
+        if WORTH[8][g.call_defense()] < 50 { stout += 1 }
+        g.lean()
+        assert g.stack > 0.3
+        assert g.tilt > 0.2
+    }
+    assert stout > before + 8
+}
+
+test "a receiver who keeps getting the ball gets extra attention" {
+    let g = at_forty(4, 12, 1)
+    for _ in 0..6 { g.books[0].throws[2] = g.books[0].throws[2] * 0.88 + 1.0 }
+    g.lean()
+    assert g.key == 2
+}
+
+test "the leader kneels only when it runs out the clock" {
+    let g = late(1, 20.0, 21, 14)
+    assert g.call_offense() == CALL_KNEEL
+    let long = late(1, 200.0, 21, 14)
+    assert long.call_offense() != CALL_KNEEL
+}
+
+test "a coach who is behind stops the clock, and one who is ahead lets it run" {
+    let g = late(1, 40.0, 21, 14)
+    assert g.wants_timeout(1)
+    assert !g.wants_timeout(0)
+}
+
+test "fourth down: punt when backed up, go when it's now or never, kick to tie" {
+    let backed = started(2)
+    backed.poss = 0
+    backed.los = 25.0
+    backed.first = 33.0
+    backed.down = 4
+    assert backed.call_offense() == CALL_PUNT
+    let must = late(3, 25.0, 14, 21)
+    must.down = 4
+    assert must.call_offense() < SCOUTED
+    let tie = late(3, 25.0, 18, 21)
+    tie.down = 4
+    tie.los = 90.0
+    tie.first = 96.0
+    assert tie.call_offense() == CALL_KICK
+}

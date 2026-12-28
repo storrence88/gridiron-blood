@@ -210,6 +210,22 @@ pub struct Tally {
     pub plays: i32
 }
 
+/// What one side has been calling lately. Everything in it fades as the game goes on, and all zeros is a blank book.
+@repr(C)
+@derive(Copy)
+pub struct Book {
+    pub plays: [f64; 28]
+    pub shells: [f64; 13]
+    /// How much better each call has gone than the scouting says it should, in yards.
+    pub play_form: [f64; 28]
+    pub shell_form: [f64; 13]
+    /// Runs, and all snaps, on ordinary downs, in short yardage and on passing downs.
+    pub runs: [f64; 3]
+    pub snaps: [f64; 3]
+    /// Throws to each receiver, by slot.
+    pub throws: [f64; 6]
+}
+
 @repr(C)
 pub struct Game {
     pub rng: u64
@@ -281,6 +297,12 @@ pub struct Game {
     pub end_x: f64
     pub end_y: f64
     pub end_side: u64
+    // A saved game from before these existed loads with zeros here, so keep new fields at the end and let zero mean nothing yet.
+    pub books: [Book; 2]
+    /// How a computer defense is leaning: toward the run above zero, toward a side of the field, and toward one receiver's slot, or 0.
+    pub stack: f64
+    pub tilt: f64
+    pub key: u64
 }
 
 // Buttons, as the page sends them.

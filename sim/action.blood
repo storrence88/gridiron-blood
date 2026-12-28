@@ -615,7 +615,11 @@ pub fn Game.throw_to(mut g: Game, to: u64, lob: bool) {
     for i in 0..22 { g.men[i].cool = 0.0 }
     g.start_flow(.Air)
     g.cue(.Throw)
-    if g.human == g.poss && to != NONE { g.controlled = to }
+    if to != NONE {
+        if g.human == g.poss { g.controlled = to }
+        for s in 1..6 { g.books[g.poss].throws[s] *= 0.88 }
+        g.books[g.poss].throws[slot_of(to)] += 1.0
+    }
 }
 
 priv fn Game.fly(mut g: Game) {
