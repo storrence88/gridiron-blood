@@ -11,4 +11,6 @@ cp -r web/* dist/
 # The Blender models, made by art/build.sh, travel inside a script so the page never has to fetch them.
 { echo "export const MODELS = {"; for f in art/out/*.glb; do printf '%s: "%s",\n' "$(basename "$f" .glb)" "$(base64 < "$f" | tr -d '\n')"; done; echo "};"
   echo "export const PICTURES = {"; for f in art/out/*.jpg; do printf '%s: "%s",\n' "$(basename "$f" .jpg)" "$(base64 < "$f" | tr -d '\n')"; done; echo "};"; } > dist/models.js
+# So do the sounds, made by art/sound.py.
+{ echo "export const SOUNDS = {"; for f in art/out/sound/*.mp3; do printf '%s: "%s",\n' "$(basename "$f" .mp3)" "$(base64 < "$f" | tr -d '\n')"; done; echo "};"; } > dist/sounds.js
 echo "Built dist/. Serve it with: python3 -m http.server -d dist 8000"

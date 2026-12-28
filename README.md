@@ -44,15 +44,18 @@ always follows the screen. On defense a yellow arrow marks your man. Let go of t
 | `sim/lineup.blood` | Where men line up, and their jobs at the snap |
 | `sim/mind.blood` | What each man wants to do this instant |
 | `sim/action.blood` | Movement, blocking, tackling, passing, kicking |
-| `sim/coach.blood` | The computer's play calls and quarterback reads |
+| `sim/coach.blood` | The computer's play calls, clock management and quarterback reads |
+| `sim/matchups.blood` | What each play gains against each defense, measured by `tools/scout.mjs` |
 | `sim/rules.blood` | Downs, clock, scoring, penalties |
 | `sim/api.blood` | The functions the page calls |
 | `web/` | Drawing, sound, menus and input |
 | `web/uniform.js`, `web/figures.js` | Uniforms, skin and gear for each man, and how his moves blend |
 | `web/weather.js` | The four skies: afternoon, night, rain and snow. They change the look, not the football |
+| `web/sound.js` | Mixes the crowd, field and music, and picks what to play from the state |
 | `web/turf.js`, `web/lens.js` | The grass with its paint, wear and wet, and the final color, glow and tone |
 | `art/` | Blender scripts for the players, their moves, the ball and the stadium, with the `.blend` files they make |
 | `tools/season.mjs` | Computer against computer, with averages, for balance |
+| `tools/scout.mjs` | Runs every play against every defense and writes `sim/matchups.blood` |
 | `tools/pilot.mjs` | A scripted person against the computer, for fairness and hangs |
 
 The state is one flat struct that the page owns and passes in by pointer. The game
@@ -67,6 +70,16 @@ runner's `fight`, which falls faster with help. The runner drags them for extra 
 or breaks loose. In `sim/mind.blood`, `pursue` sends defenders to where the runner will be, and `edge`
 picks the widest free man to stay outside of him.
 
+The computer's coach keeps a `Book` on each side: what it has called, by down and distance, with recent
+calls counting most. It weighs that against the matchup table, so a play you lean on brings the defense that
+stops it. The call sheet says when that's happening. After changing how plays work, build, run
+`node tools/scout.mjs`, and build again so the table is right.
+
+In `web/figures.js`, `swivel` points a man's hips where he's going and `plant` keeps a foot where it landed
+until the stride picks it up, so nobody slides.
+
+New fields go at the end of `Game`, and zero has to mean "nothing yet". That way older saved games still load.
+
 Enum order in `sim/types.blood` is mirrored in `sim/codes.blood` and `web/sim.js`, and
 the lists in `web/clubs.js` follow `PLAYS`, `SHELLS` and `CLUBS`. Change them together.
 
@@ -80,6 +93,9 @@ source, though: a rebuild overwrites the `.blend` files, so make lasting changes
 pip install bpy==5.3.1                   # Blender as a Python 3.13 module
 art/build.sh && ./build.sh               # models, then the game
 ```
+
+The sounds and music are made from scratch by `art/sound.py`, which needs `numpy`, `scipy` and `ffmpeg`.
+Run it with a name such as `music` to redo only those. Loop lengths are repeated in `web/sound.js`.
 
 `./build.sh` alone uses the finished models in `art/out/`, so you only need Blender to change them.
 The page paints each uniform itself, on the layout listed near the top of `art/player.py`.

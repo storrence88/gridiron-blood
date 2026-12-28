@@ -56,6 +56,9 @@ const quat = (a, i, b, j, t) => { // Moves the turn at a[i] toward b[j] by t, th
 // Yards a second at which each gait's feet stay put on the grass. art/moves.py prints them.
 const GAITS = { walk: 1.41, jog: 2.67, run: 4.52, sprint: 8.04, backpedal: 2.9, shuffleL: 2.2, shuffleR: 2.2, passset: 1.0 };
 const FORWARD = ["walk", "jog", "run", "sprint"];
+const LEG = ["L", "R"].map((x) => ["thigh", "shin", "foot"].map((n) => n + x));
+const UP = new THREE.Vector3(0, 1, 0), LEGS = ["L", "R"], LOW = 0.17, FAR = 0.36, SIDE = 1;
+const P = Array.from({ length: 8 }, () => new THREE.Vector3()), Q = Array.from({ length: 8 }, () => new THREE.Quaternion());
 const turned = new THREE.Quaternion(), aim = new THREE.Quaternion(), rest = new THREE.Quaternion();
 
 export class Figure {
@@ -69,6 +72,7 @@ export class Figure {
     const n = bones.length; this.hips = new Float32Array(3); this.want = new Float32Array(n * 4); this.wantHips = new Float32Array(3);
     this.slip = Array.from({ length: n }, () => new THREE.Quaternion()); this.slipHips = new Float32Array(3); this.slipping = 0; this.push = new THREE.Vector2(); this.root.rotation.order = "YXZ";
     this.phase = Math.random(); this.clock = Math.random() * 9; this.act = null; this.layers = { tuck: 0, pocket: 0, reach: 0, block: 0, hang: 0, wrapped: 0 }; this.steps = Math.random(); this.drive = 0; this.fresh = true;
+    this.hipTurn = 0; this.feet = LEGS.map(() => ({ at: new THREE.Vector3(), off: new THREE.Vector3(), held: false, lift: 0 }));
   }
 
   dress(k, who, slot, offense) {
@@ -104,10 +108,14 @@ export class Figure {
     this.clock += dt;
     // Pick the two gaits on either side of his speed, and step in time with the ground.
     let a = "walk", b = "walk", u = 0, way = "forward";
-    if (s.guard && speed < 4.5) a = b = way = "passset";
-    else if (s.ahead < -0.4 && -s.ahead > Math.abs(s.aside) * 0.8) a = b = way = "backpedal";
-    else if (Math.abs(s.aside) > Math.abs(s.ahead) * 1.3 && speed < 5.5) a = b = way = s.aside > 0 ? "shuffleL" : "shuffleR";
-    else for (let i = 1; i < FORWARD.length && speed > GAITS[FORWARD[i - 1]]; i++) { a = FORWARD[i - 1]; b = FORWARD[i]; u = Math.min(1, (speed - GAITS[a]) / (GAITS[b] - GAITS[a])); }
+    // Which way his feet are going, next to which way he's facing. Past sideways, he's going backward.
+    const heading = speed > 0.3 ? Math.atan2(s.aside, s.ahead) : 0; let twist = 0;
+    if (s.guard && speed < 3) a = b = way = "passset";
+    else if (Math.abs(heading) > 1.95 && speed < 5.4) { a = b = way = "backpedal"; twist = heading - Math.sign(heading) * Math.PI; }
+    else if (Math.abs(heading) > 0.9 && speed < 2.8) { a = b = way = s.aside > 0 ? "shuffleL" : "shuffleR"; twist = heading - Math.sign(heading) * Math.PI / 2; }
+    else { twist = heading; for (let i = 1; i < FORWARD.length && speed > GAITS[FORWARD[i - 1]]; i++) { a = FORWARD[i - 1]; b = FORWARD[i]; u = Math.min(1, (speed - GAITS[a]) / (GAITS[b] - GAITS[a])); } }
+    if (s.block || s.hang || s.wrapped || s.guard) twist = 0;
+    this.hipTurn += (Math.max(-1.5, Math.min(1.5, twist)) - this.hipTurn) * Math.min(1, dt * 11);
     const A = C[a], B = C[b], reach = GAITS[a] * A.seconds * (1 - u) + GAITS[b] * B.seconds * u;
     this.phase = (this.phase + dt * Math.min(3, Math.max(0.5, speed / reach))) % 1;
     if (way === "passset" && s.ahead > 0) this.phase = (this.phase + 1 - 2 * dt * Math.min(3, speed / reach)) % 1;
@@ -140,6 +148,7 @@ export class Figure {
     // When he changes what he's doing, start from where he was and let the difference fade.
     // Within one move nothing is held back, so every stride keeps its full reach.
     const doing = (this.act ? this.act.name : way) + (s.stand ?? "idle");
+    this.jumped = this.fresh;
     if (this.fresh) { this.slipping = 0; this.fresh = false; }
     else if (doing !== this.doing) {
       for (let i = 0; i < this.bones.length; i++) this.slip[i].copy(this.bones[i].quaternion).multiply(aim.fromArray(this.want, i * 4).conjugate());
@@ -156,6 +165,50 @@ export class Figure {
     // He leans into a cut, forward to speed up and back to stop.
     const part = Math.min(1, dt * 9); this.push.x += ((s.gain ?? 0) - this.push.x) * part; this.push.y += ((s.cut ?? 0) - this.push.y) * part;
     this.root.rotation.x = -this.push.x; this.root.rotation.z = this.push.y;
+    if (Math.abs(this.hipTurn) > 0.02) this.swivel();
+    this.plant(dt, s, speed);
+  }
+
+  /** Points his hips and legs where he's going, while his chest keeps facing where he's looking. */
+  swivel() {
+    const hips = this.bones[man.index.hips], spine = this.bones[man.index.spine], turn = Q[0].setFromAxisAngle(UP, SIDE * this.hipTurn);
+    // The spine turns back by most of it, measured in the hips' own frame.
+    const back = Q[1].setFromAxisAngle(UP, -SIDE * this.hipTurn * 0.85); Q[2].copy(hips.quaternion);
+    spine.quaternion.premultiply(Q[3].copy(Q[2]).conjugate().multiply(back).multiply(Q[2]));
+    hips.quaternion.premultiply(turn); hips.position.applyQuaternion(turn);
+  }
+
+  /** Keeps a foot that's on the grass where it landed, by bending the leg, until the stride carries it off or he outruns it. */
+  plant(dt, s, speed) {
+    const free = this.lying || (this.act && this.act.mask === man.masks.all) || dt <= 0;
+    this.root.updateWorldMatrix(true, true);
+    LEGS.forEach((side, k) => {
+      const f = this.feet[k], leg = LEG[k].map((n) => this.bones[man.index[n]]), [H, K, A] = [P[0], P[1], P[2]]; leg.forEach((b, i) => P[i].setFromMatrixPosition(b.matrixWorld));
+      if (free || this.jumped) { f.held = false; f.off.set(0, 0, 0); f.lift = 0; if (free) return; }
+      const down = A.y < LOW;
+      if (f.held) {
+        f.off.set(f.at.x - A.x, 0, f.at.z - A.z);
+        if (!down || f.off.length() > FAR) { f.held = false; f.lift = down ? 1 : 0; }
+      } else {
+        f.off.multiplyScalar(Math.exp(-dt * 16)); f.lift = Math.max(0, f.lift - dt * 6);
+        if (down && f.lift <= 0) { f.held = true; f.at.set(A.x + f.off.x, 0, A.z + f.off.z); }
+      }
+      const T = P[3].copy(A).add(f.off); T.y += Math.sin(Math.PI * f.lift) * 0.09;
+      if (T.distanceToSquared(A) > 1e-6) this.reachFoot(leg, H, K, A, T);
+    });
+  }
+
+  /** Bends a leg so the ankle gets to `T`. The foot keeps its angle to the ground. */
+  reachFoot([thigh, shin, foot], H, K, A, T) {
+    const l1 = H.distanceTo(K), l2 = K.distanceTo(A), to = P[4].copy(T).sub(H), d = Math.min(to.length(), (l1 + l2) * 0.998);
+    const qt = thigh.getWorldQuaternion(Q[0]), qs = shin.getWorldQuaternion(Q[1]), qf = foot.getWorldQuaternion(Q[2]), qh = thigh.parent.getWorldQuaternion(Q[3]);
+    // The knee first: how far it bends now, and how far it has to.
+    const a = P[5].copy(K).sub(H), b = P[6].copy(A).sub(K), hinge = P[7].copy(a).cross(b); if (hinge.lengthSq() < 1e-8) return; hinge.normalize();
+    const now = a.angleTo(b), then = Math.PI - Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2))));
+    const bend = Q[4].setFromAxisAngle(hinge, then - now); qs.premultiply(bend); b.applyQuaternion(bend);
+    // Then swing the whole leg from the hip.
+    const swing = Q[5].setFromUnitVectors(a.add(b).normalize(), to.normalize()); qt.premultiply(swing); qs.premultiply(swing);
+    thigh.quaternion.copy(qh.invert().multiply(qt)); shin.quaternion.copy(qt.invert().multiply(qs)); foot.quaternion.copy(qs.invert().multiply(qf));
   }
 
   /** Where the ball sits in his grip. */

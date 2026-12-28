@@ -176,7 +176,12 @@ export class Stage {
   moments(was, v, live) {
     const flow = v[S.flow], poss = v[S.poss], old = this.old ?? { flow, phase: v[S.phase], holder: NONE }, now = { flow, phase: v[S.phase], holder: v[S.holder] };
     this.old = now;
-    if (now.phase < Phase.Live) { if (old.phase >= Phase.Live) for (const f of this.figures) { f.stop(); f.lying = false; } this.carrier = NONE; return; }
+    if (now.phase < Phase.Live) {
+      // Whoever is still on the ground gets up before he walks back.
+      this.carrier = NONE;
+      this.figures.forEach((f, i) => { const down = v[HEAD + i * MAN + 4] > 0; if (f.fresh) { f.stop(); f.lying = false; } else if (!down && f.lying) { f.play(f.lying); f.lying = false; } else if (old.phase >= Phase.Live && !f.lying && f.act?.hold) f.stop(); f.wasDown = down; f.burst = f.feat = 0; });
+      return;
+    }
     if (now.holder !== NONE) this.carrier = now.holder;
     if (live && flow === Flow.Air && old.flow === Flow.Pocket) this.figures[poss * 11].play("throw", { mask: v[HEAD + poss * 11 * MAN + 3] > 3 ? "upper" : "all" });
     if (live && flow === Flow.Kicked && old.flow !== Flow.Kicked) {
@@ -189,7 +194,7 @@ export class Stage {
       if (burst > 0 && !(f.burst > 0)) f.play("juke");
       f.burst = burst;
       const feat = v[b + 9];
-      if (feat && feat !== f.feat && feat < 3) f.play((feat === 1 ? "swim" : "rip") + (f.aside > 0 ? "R" : "L"));
+      if (feat && feat !== f.feat && feat < 3) f.play((feat === 1 ? "swim" : "rip") + (f.aside > 0 ? "R" : "L"), { mask: f.pace > 1.5 ? "upper" : "all" });
       if (feat === 4 && f.feat !== 4) f.play("shrug", { mask: "upper" });
       if (feat === 5 && f.feat !== 5 && !down && !(burst < 0)) f.play("whiff");
       f.feat = feat;
