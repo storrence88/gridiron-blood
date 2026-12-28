@@ -1,7 +1,10 @@
 // The stadium, the lights and the camera. Sim x runs up the screen (-z here), sim y runs right (+x).
 import * as THREE from "three";
-import { Figure, kit, strip } from "./figures.js";
-import { at, shape, sky, stadium } from "./stadium.js";
+import { Figure } from "./figures.js";
+import { kit, strip } from "./uniform.js";
+import { at, shape, stadium } from "./stadium.js";
+import { Lens } from "./lens.js";
+import { AIRS, falling, sky } from "./weather.js";
 import { passes } from "./clubs.js";
 import { S, HEAD, MAN, MID, WIDTH, NONE, OUTCOMES, Phase, Kind, Flow, Job } from "./sim.js";
 
@@ -18,16 +21,19 @@ export const THROW_KEYS = [["5", 1], ["1", 2], ["4", 3], ["2", 4], ["3", 5]];
 
 export class Stage {
   constructor(canvas) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ canvas, powerPreference: "high-performance" }); this.lens = new Lens(this.renderer);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.12;
-    const scene = (this.scene = new THREE.Scene()); scene.background = sky(); scene.fog = new THREE.Fog("#c9d6d4", 140, 420);
-    const pm = new THREE.PMREMGenerator(this.renderer); scene.environment = pm.fromEquirectangular(scene.background).texture; scene.environmentIntensity = 0.55; pm.dispose();
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; 
+    const scene = (this.scene = new THREE.Scene()); scene.fog = new THREE.Fog("#c9d6d4", 140, 420);
     this.camera = new THREE.PerspectiveCamera(46, 1, 0.5, 420);
-    scene.add(new THREE.HemisphereLight("#dcebf5", "#5c7045", 0.85));
-    const sun = (this.sun = new THREE.DirectionalLight("#ffe3b8", 3.1)); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
-    Object.assign(sun.shadow.camera, { left: -38, right: 38, top: 38, bottom: -38, near: 10, far: 150 }); scene.add(sun, sun.target);
+    this.fill = new THREE.HemisphereLight(); scene.add(this.fill);
+    const sun = (this.sun = new THREE.DirectionalLight()); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.025; sun.shadow.radius = 2;
+    Object.assign(sun.shadow.camera, { left: -36, right: 36, top: 36, bottom: -36, near: 10, far: 150 }); scene.add(sun, sun.target);
+    // Soft dark spots where a man meets the ground, and at night the faint shadows the other light towers throw.
+    const soft = document.createElement("canvas"); soft.width = soft.height = 64; const sg = soft.getContext("2d"), fade = sg.createRadialGradient(32, 32, 0, 32, 32, 32); [[0, 1], [0.35, 0.62], [0.7, 0.17], [1, 0]].forEach(([p, a]) => fade.addColorStop(p, `rgba(0,0,0,${a})`)); sg.fillStyle = fade; sg.fillRect(0, 0, 64, 64);
+    const smudge = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), smudges = (n, opacity) => { const m = new THREE.InstancedMesh(smudge, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(soft), color: "#000", transparent: true, opacity, depthWrite: false }), n); m.frustumCulled = false; m.renderOrder = 1; scene.add(m); return m; };
+    this.under = smudges(23, 0.62); this.cross = smudges(66, 0.3);
     this.figures = Array.from({ length: 22 }, () => { const f = new Figure(); scene.add(f.root); return f; });
     this.ball = new THREE.Group(); this.spin = new THREE.Mesh(shape("ball"), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 })); this.spin.castShadow = true; this.ball.add(this.spin); scene.add(this.ball);
     const strip = (color, w, y) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(WIDTH, w), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.y = y; scene.add(m); return m; };
@@ -43,12 +49,46 @@ export class Stage {
     this.p = new THREE.Vector3(); this.q = new THREE.Vector3();
   }
 
-  setClubs(home, away, rosters) {
+  /** `air` picks the hour and the weather from AIRS. */
+  setClubs(home, away, rosters, air = 0) {
+    const a = (this.air = AIRS[air] ?? AIRS[0]);
     if (this.place) { this.scene.remove(this.place.group); this.place.dispose(); this.kits.forEach(strip); }
-    this.place = stadium(home, away); this.scene.add(this.place.group);
+    this.place = stadium(home, away, a); this.scene.add(this.place.group);
+    if (this.weather) { this.scene.remove(this.weather); this.weather.geometry.dispose(); this.weather.material.dispose(); }
+    this.weather = falling(a); if (this.weather) this.scene.add(this.weather);
+    this.sun.color.set(a.sun[0]); this.sun.intensity = a.sun[1]; this.fill.color.set(a.fill[0]); this.fill.groundColor.set(a.fill[1]); this.fill.intensity = a.fill[2];
+    this.scene.fog.color.set(a.fog[0]); this.scene.fog.near = a.fog[1]; this.scene.fog.far = a.fog[2]; this.renderer.toneMappingExposure = a.exposure; this.lens.suit(a); this.cross.visible = !!a.night;
+    this.scene.background?.dispose(); this.scene.background = sky(a); this.reflect(a);
     this.kits = [kit(home, true), kit(away, false)]; this.rosters = rosters;
     for (const f of this.figures) f.key = null;
   }
+
+  /** Photographs the empty stadium from midfield, so helmets and visors reflect the real place. */
+  reflect(air) {
+    const things = this.scene.children.filter((o) => o !== this.place.group && !o.isLight && o.visible); for (const o of things) o.visible = false;
+    this.scene.environment = null; this.shot?.dispose(); this.sun.castShadow = false; const pm = new THREE.PMREMGenerator(this.renderer);
+    this.shot = pm.fromScene(this.scene, 0, 0.5, 500, { position: new THREE.Vector3(0, 2, 0) }); pm.dispose(); this.scene.environment = this.shot.texture; this.scene.environmentIntensity = air.ambient;
+    this.sun.castShadow = true; for (const o of things) o.visible = true;
+  }
+
+  /** Lays the soft spots under everybody. */
+  ground() {
+    const m = (this.spotAt ??= new THREE.Matrix4()), q = (this.spotTurn ??= new THREE.Quaternion()), up = (this.up ??= new THREE.Vector3(0, 1, 0)), size = this.q;
+    this.figures.forEach((f, i) => {
+      const p = f.root.position, flat = f.wasDown || f.lying;
+      this.under.setMatrixAt(i, m.compose(this.p.set(p.x, 0.022, p.z), q.setFromAxisAngle(up, f.root.rotation.y), size.set(flat ? 1.5 : 1.15, 1, flat ? 2.3 : 1.15)));
+      if (this.air.night) [[1, -1], [-1, 1], [1, 1]].forEach(([sx, sz], k) => {
+        // The towers stand past the corners, so each shadow points straight away from one.
+        const dx = p.x - sx * 66 * this.turn, dz = p.z - sz * 74 * this.turn, n = Math.hypot(dx, dz), long = flat ? 1.6 : 1.1 + n * 0.028;
+        this.cross.setMatrixAt(i * 3 + k, m.compose(this.p.set(p.x + (dx / n) * long * 0.42, 0.018 + k * 0.001, p.z + (dz / n) * long * 0.42), q.setFromAxisAngle(up, Math.atan2(dx, dz)), size.set(0.95, 1, long)));
+      });
+    });
+    const b = this.ball.position; this.under.setMatrixAt(22, m.compose(this.p.set(b.x, 0.024, b.z), q.identity(), size.setScalar(0.5 + Math.min(1, b.y * 0.1))));
+    this.under.instanceMatrix.needsUpdate = this.cross.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Puts the finished picture on the screen. */
+  draw() { this.weather?.move(this.time, this.camera, this.renderer.domElement.height); this.ground(); this.lens.render(this.scene, this.camera, this.time); }
 
   resize(w, h) { this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.fov = w / h < 1 ? 62 : 48; this.camera.updateProjectionMatrix(); }
 
@@ -110,11 +150,11 @@ export class Stage {
     }
     this.aimCamera(dt, v, live, flow, holder, human, poss);
     // The sun stays over the camera's shoulder, whichever way it looks.
-    this.sun.target.position.set(0, 0, this.focus.z); this.sun.position.set(-46 * this.turn, 62, this.focus.z + 34 * this.turn);
+    this.sun.target.position.set(0, 0, this.focus.z); this.sun.position.set(this.air.sun[2][0] * this.turn, this.air.sun[2][1], this.focus.z + this.air.sun[2][2] * this.turn);
     this.cheer = Math.max(0, this.cheer - dt * 0.28);
     this.place.joy(this.time, Math.min(1, this.cheer * 1.6));
     const left = Math.max(0, Math.ceil(v[S.clock])); this.place.score(v[S.score0], v[S.score1], `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`, ["1ST", "2ND", "3RD", "4TH"][v[S.quarter] - 1] ?? "OT");
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
   }
 
   /** Watches for things that happen in an instant, and starts the move that shows each one. */
@@ -135,11 +175,13 @@ export class Stage {
       f.burst = burst;
       const feat = v[b + 9];
       if (feat && feat !== f.feat && feat < 3) f.play((feat === 1 ? "swim" : "rip") + (f.aside > 0 ? "R" : "L"));
+      if (feat === 4 && f.feat !== 4) f.play("shrug", { mask: "upper" });
+      if (feat === 5 && f.feat !== 5 && !down && !(burst < 0)) f.play("whiff");
       f.feat = feat;
       if (down && !f.wasDown && feat === 3) { f.play("flattened", { hold: true }); f.lying = "situp"; }
       else if (down && !f.wasDown && f.act?.name !== "dive") {
         const carried = i === this.carrier, front = carried && (f.pace < 2 || this.hitFrom(i, v) > 0.2);
-        f.play(front ? "knocked" : carried ? "fall" : "tackle", { hold: true }); f.lying = front ? "situp" : "rise";
+        const blown = feat === 6; f.play(blown ? "blown" : front ? "knocked" : carried ? "fall" : "tackle", { hold: true }); f.lying = front || blown ? "situp" : "rise";
       }
       if (!down && f.lying && !(burst < 0) && (f.wasDown || f.act?.name !== "dive")) { f.play(f.lying); f.lying = false; }
       f.wasDown = down;
@@ -156,13 +198,15 @@ export class Stage {
   /** Turns and poses one man. */
   act(i, dt, was, v, jumped) {
     const b = HEAD + i * MAN, f = this.figures[i], side = i < 11 ? 0 : 1, slot = i % 11, poss = v[S.poss], offense = side === poss, phase = v[S.phase], live = phase === Phase.Live, flow = v[S.flow], job = v[b + 7];
-    const vx = jumped ? 0 : (v[b] - was[b]) * 60, vy = jumped ? 0 : (v[b + 1] - was[b + 1]) * 60, speed = Math.hypot(vx, vy), up = poss ? Math.PI : 0, foe = v[b + 5] - 1, reach = foe < 0 ? 9 : Math.hypot(v[HEAD + foe * MAN] - v[b], v[HEAD + foe * MAN + 1] - v[b + 1]), locked = live && reach < 1.9 && !(v[b + 4] > 0), holds = v[S.holder] === i;
+    const vx = jumped ? 0 : (v[b] - was[b]) * 60, vy = jumped ? 0 : (v[b + 1] - was[b + 1]) * 60, speed = Math.hypot(vx, vy), up = poss ? Math.PI : 0, foe = v[b + 5] - 1, reach = foe < 0 ? 9 : Math.hypot(v[HEAD + foe * MAN] - v[b], v[HEAD + foe * MAN + 1] - v[b + 1]), locked = live && reach < 1.9 && !(v[b + 4] > 0), holds = v[S.holder] === i, prey = live ? v[b + 10] - 1 : -1;
+    let hunters = 0; if (holds && live) for (let j = 0; j < 22; j++) if (v[HEAD + j * MAN + 10] === i + 1) hunters++;
     const line = offense ? slot > 5 : slot < 4, fg = v[S.kind] === Kind.FieldGoal, holding = fg && offense && slot === 1 && phase !== Phase.Dead;
     const guard = live && offense && job === Job.Block && (slot > 4 || slot === 1) && !locked && speed < 4.5 && ((flow === Flow.Pocket && passes(v[S.offCall]) && !fg && v[S.t] > 0.12) || fg);
     // He looks where he's going, unless his job says otherwise.
     let face = v[b + 2];
     const passer = live && holds && offense && slot === 0 && flow === Flow.Pocket;
     if (passer && (speed < 5.2 || vx * (poss ? -1 : 1) < -1)) face = up;
+    else if (prey >= 0) { const c = HEAD + prey * MAN; face = Math.atan2(v[c + 1] - v[b + 1], v[c] - v[b]); }
     else if (locked) {
       const c = HEAD + foe * MAN; face = Math.atan2(v[c + 1] - v[b + 1], v[c] - v[b]);
       // The man being blocked keeps a shoulder turned toward the ball.
@@ -171,7 +215,7 @@ export class Stage {
     else if (guard) { const w = foe >= 0 ? foe : this.rusher(i, v), c = HEAD + w * MAN; face = w < 0 ? up : Math.atan2(v[c + 1] - v[b + 1], v[c] - v[b]); if (Math.cos(face - up) < 0.3) face = up; }
     else if (holding) face = Math.atan2(v[S.spotY] - v[b + 1], 0.001);
     let d = (-face - f.root.rotation.y) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2;
-    if (!f.lying) f.root.rotation.y += jumped ? d : d * Math.min(1, dt * 10);
+    if (!f.lying) f.root.rotation.y += jumped ? d : d * Math.min(1, dt * (prey >= 0 ? 18 : hunters ? 4 : 10));
     const turn = -f.root.rotation.y, cos = Math.cos(turn), sin = Math.sin(turn); f.pace = speed;
     const scrim = v[S.kind] !== Kind.Kickoff, joyful = phase === Phase.Dead && this.joyful(v) === side;
     const near = Math.hypot(v[b] - v[S.tx], v[b + 1] - v[S.ty]) < 2.6;
@@ -186,7 +230,7 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
     const low = live && line && !guard && v[S.kind] === Kind.Scrimmage && !f.lying ? 0.42 * Math.max(0, 1 - v[S.t] / 0.7) : 0;
     f.aside = vx * sin - vy * cos;
     f.update(dt, {
-      guard, drive: v[b + 8], gain: small(ax * cos + ay * sin, 0.2) + (locked ? 0 : low), cut: small(ax * sin - ay * cos, 0.34),
+      guard, hang: prey >= 0 && !f.act, wrapped: hunters > 0 && !f.act, drive: v[b + 8], gain: small(ax * cos + ay * sin, 0.2) + (locked ? 0 : low), cut: small(ax * sin - ay * cos, 0.34),
       ahead: vx * cos + vy * sin, aside: vx * sin - vy * cos, stand, block: locked && !f.act, pocket: passer, tuck: holds && live && !passer,
       reach: live && (flow === Flow.Air || flow === Flow.Kicked) && near && v[S.bz] < 5.5 && v[S.bvz] < 0 && !f.act,
     });
@@ -238,7 +282,7 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
     // Before the snap and in the pocket, stay central and back enough to see every receiver.
     if (!kick && (!live || flow === Flow.Pocket)) { sway = 0.42; back += 5; up += 1.4; }
     if (!live && !kick) { fx = v[S.los]; fy = v[S.spotY]; }
-    if (live && flow === Flow.Run) { back = 13.5; up = 7.8; ahead = 7; }
+    if (live && flow === Flow.Run) { back = 11.6; up = 6.7; ahead = 6; }
     if (live && flow === Flow.Air) { fx += 3 * turn; back += 2; up += 2; }
     // On defense, a little higher and wider, so the person can see their man behind the line.
     if (defending && !kick) { up += 2; back += 2; ahead += 2; }
@@ -248,7 +292,8 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
     // When the ball is coming at the camera, back off and look nearer, so he doesn't run out of the picture.
     const running = (live && flow === Flow.Run) || phase === Phase.Dead, side = holder === NONE ? poss : holder > 10 ? 1 : 0;
     if (running && !fg && (side ? -1 : 1) !== turn) { back = 18; up = 11; ahead = 1; }
-    if (phase === Phase.Dead) fx = v[S.bx];
+    // After the whistle, move in for a closer look.
+    if (phase === Phase.Dead) { fx = v[S.bx]; if (!fg && !kick) { back = 11.5; up = 5; ahead = 2.5; } }
     if (fg) fx = turn > 0 ? Math.min(fx, 100) : Math.max(fx, 20);
     // Keep the person's man in the picture while he chases the play.
     const me = v[S.controlled];
@@ -273,7 +318,10 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
     this.lag = (this.lag ?? 0.016) * 0.98 + dt * 0.02; this.since = (this.since ?? 0) + dt;
     if (this.since < 3 || this.lag < 0.024) return;
     const now = this.renderer.getPixelRatio(); this.since = 0; this.lag = 0.016;
-    if (now > 0.75) this.renderer.setPixelRatio(Math.max(0.75, now * 0.8)); else this.place.thin();
+    if (now > 1) this.renderer.setPixelRatio(Math.max(1, now * 0.8));
+    else if (this.sun.shadow.mapSize.x > 2048) { this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
+    else if (this.lens.on) this.lens.on = false;
+    else if (now > 0.75) this.renderer.setPixelRatio(0.75); else this.place.thin();
   }
 
   /** A slow circle around midfield, behind the menu. */
@@ -281,8 +329,8 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
     this.time += dt; const a = this.time * 0.06 + 0.7; this.place.near.visible = this.place.far.visible = true;
     this.focus.set(0, 0, 0); this.eye.set(Math.sin(a) * 30, 12, Math.cos(a) * 44);
     this.camera.position.copy(this.eye); this.camera.lookAt(0, 2, 0);
-    this.sun.target.position.set(0, 0, 0); this.sun.position.set(-46, 62, 34);
+    this.sun.target.position.set(0, 0, 0); this.sun.position.fromArray(this.air.sun[2]); this.place.joy(this.time, 0);
     for (const o of [this.me, this.arrow, this.spot, this.aimLine, this.losLine, this.firstLine, ...this.tags]) o.visible = false;
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
   }
 }

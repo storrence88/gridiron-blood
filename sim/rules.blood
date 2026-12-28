@@ -9,7 +9,7 @@ pub fn new_game(seed: u64, human: u64, level: u64, minutes: f64, home: u64, away
         x: 60.0, y: MID, vx: 0.0, vy: 0.0, face: 0.0, top: 8.0, power: 0.5, skill: 0.5,
         ax: 60.0, ay: MID, bx: 0.0, by: 0.0, leg: 0, settle: false, job: .Idle, who: NONE,
         lock: NONE, free: 0.0, cool: 0.0, down: 0.0, burst: 0.0, diving: false,
-        bout: 0.0, drive: 0.0, surge: 0.0, way: 1.0, help: NONE, feat: 0, feat_t: 0.0
+        bout: 0.0, drive: 0.0, surge: 0.0, way: 1.0, help: NONE, feat: 0, feat_t: 0.0, grab: NONE, held: 0.0, fight: 1.0, mark: 0.0
     }
     let zero = Tally { rush: 0, pass: 0, attempts: 0, completions: 0, firsts: 0, turnovers: 0, sacks: 0, flags: 0, carries: 0, plays: 0 }
     let g = Game {

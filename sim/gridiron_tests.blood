@@ -237,3 +237,76 @@ test "men who are locked up stay face to face and don't share one body" {
         }
     }
 }
+
+/// A runner with the ball in the open and one tackler a yard in front of him.
+fn met_in_the_open(seed: u64) -> Game {
+    let g = at_forty(seed, 0, 0)
+    while g.phase != .Live { g.tick(0, 0.0, 0.0) }
+    for i in 0..22 {
+        g.men[i].x = 20.0
+        g.men[i].y = 4.0 + i.to_f64() * 2.0
+        g.men[i].down = 9.0
+    }
+    g.men[1].down = 0.0
+    g.men[1].x = 60.0
+    g.men[1].y = MID
+    g.men[1].vx = 7.0
+    g.men[15].down = 0.0
+    g.men[15].x = 61.2
+    g.men[15].y = MID
+    g.men[15].vx = 0.0
+    g.give(1)
+    g
+}
+
+test "a tackler hangs on, and the runner drags him for a bit before he goes down" {
+    let dragged: u64 = 0
+    for seed in 1..60 {
+        let g = met_in_the_open(seed)
+        let held: u64 = 0
+        let from: f64 = 0.0
+        while g.phase == .Live && held < 600 {
+            if g.men[15].grab == 1 {
+                if held == 0 { from = g.men[1].x }
+                held += 1
+                assert apart(g.men[1], g.men[15]) < 1.7
+            }
+            g.tick(0, 0.0, 0.0)
+        }
+        assert held < 240
+        if held > 15 && g.phase == .Dead && g.end_x > from + 0.3 { dragged += 1 }
+        assert g.holders() == 0 || g.phase == .Live
+    }
+    assert dragged > 10
+}
+
+test "a runner who is driven back keeps the farthest spot he reached" {
+    for seed in 1..40 {
+        let g = met_in_the_open(seed)
+        for k in 16..20 {
+            g.men[k].down = 0.0
+            g.men[k].x = 62.0
+            g.men[k].y = MID + (k.to_f64() - 17.5) * 0.6
+        }
+        let far: f64 = 0.0
+        while g.phase == .Live {
+            if g.holders() > 1 { far = std.f64.max(far, g.men[1].x) }
+            g.tick(0, 0.0, 0.0)
+        }
+        if g.outcome == .Tackle && far > 0.0 { assert g.end_x > far - 0.75 }
+    }
+}
+
+test "the widest defender stays outside a runner who is headed for the sideline" {
+    let g = met_in_the_open(5)
+    g.men[1].y = 38.0
+    g.men[1].vy = 5.0
+    g.men[1].vx = 4.0
+    g.men[15].x = 70.0
+    g.men[15].y = 42.0
+    for _ in 0..30 {
+        if g.phase != .Live || apart(g.men[1], g.men[15]) < 2.0 { break }
+        g.tick(0, 0.0, 0.0)
+        assert g.men[15].y > g.men[1].y
+    }
+}

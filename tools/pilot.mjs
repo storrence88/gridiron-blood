@@ -12,7 +12,7 @@ for (let s = 1; s <= games; s++) {
   e.gb_start(g, s, 0, level, 3, s % 8, (s + 3) % 8);
   let v = see(), k = 0, x = 0, y = 0, b = 0, plan = 2, same = 0, lastPhase = -1;
   for (; k < 60 * 60 * 90 && v[0] !== 4; k++) {
-    const mine = v[7] === 0, me = 80 + v[23] * 10;
+    const mine = v[7] === 0, me = 80 + v[23] * 11;
     if (v[0] !== lastPhase) { lastPhase = v[0]; same = 0; plan = 1.7 + rnd(); }
     if (++same > 60 * 60) { hung++; console.log("hung", s, [...v.slice(0, 8)]); break; }
     b = 0; x = y = 0;
@@ -25,9 +25,9 @@ for (let s = 1; s <= games; s++) {
       else if (v[30] === 0) b = v[6] > 0.8 && k % 2 ? 1 : 0; else if (v[30] === 1) b = v[31] > 0.93 ? 1 : 0; else b = v[31] < 0.1 * rnd() ? 1 : 0;
     } else if (v[0] === 2) {
       if (mine && v[2] === 0 && v[19] > 11) {
-        if (v[6] > plan) { let best = -1, top = -9; for (let q = 1; q < 6; q++) { const m = 80 + q * 10; if (v[m + 7] !== 4) continue; let near = 9; for (let d = 11; d < 22; d++) near = Math.min(near, Math.hypot(v[80 + d * 10] - v[m], v[81 + d * 10] - v[m + 1])); if (near > top) { top = near; best = q; } } if (best > 0) b = 8 << (best - 1); }
+        if (v[6] > plan) { let best = -1, top = -9; for (let q = 1; q < 6; q++) { const m = 80 + q * 11; if (v[m + 7] !== 4) continue; let near = 9; for (let d = 11; d < 22; d++) near = Math.min(near, Math.hypot(v[80 + d * 11] - v[m], v[81 + d * 11] - v[m + 1])); if (near > top) { top = near; best = q; } } if (best > 0) b = 8 << (best - 1); }
       } else if (v[45] === v[23]) {
-        y = 1; b = 2; for (let d = 11; d < 22; d++) { const dx = v[me] - v[80 + d * 10], dy = v[me + 1] - v[81 + d * 10], q = Math.hypot(dx, dy); if (q < 6) x += dy / (q * q); if (q < 2 && k % 40 === 0) b |= 4; }
+        y = 1; b = 2; for (let d = 11; d < 22; d++) { const dx = v[me] - v[80 + d * 11], dy = v[me + 1] - v[81 + d * 11], q = Math.hypot(dx, dy); if (q < 6) x += dy / (q * q); if (q < 2 && k % 40 === 0) b |= 4; }
       } else if (!mine && !idle) { const q = Math.hypot(v[37] - v[me], v[38] - v[me + 1]) || 1; if (v[2] === 1 || v[2] === 2) { y = (v[37] - v[me]) / q; x = (v[38] - v[me + 1]) / q; b = 2; if (q > 9 && k % 30 === 0) b |= 4; } }
     }
     e.gb_tick(g, b, x, y); v = see();

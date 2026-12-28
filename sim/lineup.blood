@@ -47,6 +47,8 @@ priv fn Game.suit_up(mut g: Game) {
         m.drive = 0.0
         m.help = NONE
         m.feat = 0
+        m.grab = NONE
+        m.fight = 1.0
         m.leg = 0
         m.job = .Idle
         g.men[i] = m

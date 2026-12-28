@@ -79,8 +79,11 @@ class Body:
             foot = turn((pitch, 0, yaw * f))
             pole = out["hips"][0] @ fwd * 0.8 + turn((0, 0, yaw * f * 1.3)) @ fwd * 0.6
             mid, end = reach(start, Vector((o * f, -y, z)), (knee - hip).length, (ankle - knee).length, pole)
+            # Each part swings from the one above it without twisting, so the stripe stays on the outside of the leg.
+            base = out["hips"][0]
             for name, a, b, a0, b0 in (("thigh.", start, mid, hip, knee), ("shin.", mid, end, knee, ankle)):
-                put(name + s, frame(b - a, pole) @ frame(b0 - a0, fwd).transposed(), a)
+                base = base @ (b0 - a0).rotation_difference(base.transposed() @ (b - a)).to_matrix()
+                put(name + s, base, a)
             put("seat." + s, out["hips"][0].to_quaternion().slerp(out["thigh." + s][0].to_quaternion(), 0.5).to_matrix(), start)
             put("foot." + s, foot, end)
             # Arms.
@@ -330,6 +333,9 @@ def moves():
     grapple("anchor", 0.44, 0.17, grip | {"hip": (0, -0.24, -0.27), "lean": (14, 0, 0), "waist": (12, 0, 0), "chest": (4, 0, 0), "handL": (0.14, 0.36, 1.56), "handR": (0.17, 0.32, 1.5), "look": (2, 0, 0)}, sway=4, width=0.28, lift=0.05, toes=2)
     # The pass set: low, hands up and ready, sliding back a step at a time.
     grapple("passset", 0.62, 0.34, {"hip": (0, -0.15, -0.21), "lean": (18, 0, 0), "waist": (4, 0, 0), "chest": (2, 0, 0), "look": (-2, 0, 0), "handL": (0.17, 0.32, 1.46), "handR": (0.17, 0.32, 1.46), "elbowL": (0.7, -0.8, -0.7), "elbowR": (0.7, -0.8, -0.7), "wristL": (35,), "wristR": (35,)}, sway=3, width=0.27, lift=0.05, toes=4)
+    # Being dragged down: the runner churns on with both arms over the ball, and the tackler hangs on to him.
+    grapple("wrapped", 0.62, 0.3, {"hip": (0, 0.02, -0.17), "lean": (30, 0, 0), "waist": (12, 0, 0), "chest": (10, 0, 0), "look": (2, 0, 0), "handR": (0.08, 0.26, 1.26), "handL": (-0.04, 0.31, 1.24), "elbowR": (0.8, -0.8, -0.4), "elbowL": (0.8, -0.3, -0.7), "wristR": (-20,)}, sway=11, width=0.17, stagger=0.04, lift=0.17, toes=26)
+    grapple("hang", 0.7, 0.24, {"hip": (0, -0.16, -0.36), "lean": (50, 0, 0), "waist": (6, 0, 0), "chest": (2, 0, 0), "look": (8, 0, 34), "groundL": (0.1, 0.52, 1.0, 1), "groundR": (0.06, 0.56, 0.93, 1), "elbowL": (1, 0.1, 0.1), "elbowR": (1, 0.1, 0.1), "wristL": (-25,), "wristR": (-25,)}, sway=6, width=0.2, stagger=-0.12, lift=0.05, toes=40)
     joy = {"handL": (0.3, 0.1, 1.98), "handR": (0.3, 0.1, 1.98), "elbowL": (1, 0.2, 0), "elbowR": (1, 0.2, 0), "chest": (-6, 0, 0), "look": (-16, 0, 0)}
     loop.append(("celebrate", 0.8, keyed([(0, joy | {"hip": (0, 0, -0.14), "handL": (0.34, 0.16, 1.75), "handR": (0.34, 0.16, 1.75)}), (0.22, joy | {"hip": (0, 0, 0.2), "footL": (0.16, -0.08, 0.32, 40, 6), "footR": (0.14, 0.04, 0.3, 36, 6)}), (0.5, joy | {"hip": (0, 0, -0.05)})], 0.8)))
 
@@ -359,6 +365,18 @@ def moves():
         (0.32, {"hip": (-0.12, 0.04, -0.12), "lean": (18, -14, -14), "footL": (0.12, -0.2, 0.2, 40, 0), "footR": (0.36, 0.12, 0.12, 4, 10), "handL": (0.2, 0.3, 1.3), "look": (4, 0, 0)}),
         (0.45, {"hip": (0, 0, -0.08), "lean": (16, 0, 0), "footL": (0.12, 0.2, 0.3, 10, 0), "footR": (0.12, -0.2, 0.12, 20, 0), "handR": (0.2, 0.28, 1.3)})])))
 
+    # Breaking a tackle: a hand in the face of the man in front, then a shoulder through him.
+    once.append(("shrug", 0.55, keyed([
+        (0, {"lean": (16, 0, 0), "handL": (0.2, 0.3, 1.3), "handR": (0.1, 0.27, 1.27), "elbowR": (0.75, -1, -0.5)}),
+        (0.12, {"hip": (0, 0, -0.1), "lean": (22, 0, -22), "waist": (4, 0, -10), "chest": (4, 0, -14), "handL": (0.12, 0.6, 1.42), "elbowL": (1, 0, 0), "wristL": (60,), "handR": (0.1, 0.24, 1.27), "elbowR": (0.75, -1, -0.5), "look": (4, 0, 0)}),
+        (0.32, {"hip": (0, 0.04, -0.08), "lean": (22, 0, 24), "waist": (4, 0, 12), "chest": (4, 0, 14), "handL": (0.42, 0.12, 1.18), "handR": (0.1, 0.24, 1.27), "elbowR": (0.75, -1, -0.5), "look": (4, 0, 0)}),
+        (0.55, {"lean": (16, 0, 0), "handL": (0.2, 0.3, 1.3), "handR": (0.1, 0.27, 1.27), "elbowR": (0.75, -1, -0.5)})])))
+    # A tackler who grabs air: he lunges, swipes and stumbles on.
+    once.append(("whiff", 0.7, keyed([
+        (0, {"hip": (0, 0, -0.18), "lean": (30, 0, 0), "handL": (0.3, 0.42, 1.4), "handR": (0.3, 0.42, 1.4), "footL": (0.16, 0.2, 0.1, 0, 0), "footR": (0.16, -0.36, 0.16, 36, 0)}),
+        (0.16, {"hip": (0, 0.14, -0.3), "lean": (52, 0, 16), "chest": (6, 0, 12), "handL": (0.02, 0.5, 1.42), "handR": (-0.04, 0.44, 1.32), "elbowL": (1, 0, 0), "elbowR": (1, 0, 0), "footL": (0.18, 0.34, 0.1, 0, 0), "footR": (0.16, -0.5, 0.2, 56, 0), "look": (4, 0, 20)}),
+        (0.4, {"hip": (0, 0.12, -0.24), "lean": (44, 0, 6), "handL": (0.4, 0.2, 1.1), "handR": (0.4, 0.3, 1.05), "footL": (0.16, -0.3, 0.16, 40, 0), "footR": (0.18, 0.42, 0.12, 4, 0), "look": (0, 0, 24)}),
+        (0.7, {"hip": (0, 0.02, -0.1), "lean": (18, 0, 0), "footL": (0.16, 0.2, 0.12, 0, 0), "footR": (0.16, -0.16, 0.1, 10, 0)})])))
     # Getting off a block: an arm over the top, or an arm ripped up from below. Each comes in both hands.
     def both(name, seconds, keys):
         def flip(p):
@@ -392,6 +410,13 @@ def moves():
         (0.38, prone | {"hip": (0, 0.02, -0.8), "look": (50, 0, 10), "footL": (0.2, -0.76, 0.34, 100, 14), "footR": (0.15, -0.8, 0.26, 95, 10)}),
         (0.55, prone | {"hip": (0, 0, -0.795)}), (0.75, prone)])))
     supine = {"hip": (0, 0, -0.82), "lean": (-86, 0, 0), "waist": (4, 0, 0), "chest": (4, 0, 0), "look": (-66, 0, -10), "footL": (0.2, 0.62, 0.11, -28, 12), "footR": (0.16, 0.86, 0.1, -58, 14), "groundL": (0.5, -0.5, 0.07, 1), "groundR": (0.24, -0.28, 0.32, 1), "elbowL": (1, -0.4, 0), "elbowR": (1, -0.4, 0)}
+    # Hit so hard his feet leave the ground.
+    once.append(("blown", 0.9, keyed([
+        (0, {"hip": (0, 0, -0.08), "lean": (8, 0, 0), "handL": (0.2, 0.3, 1.3), "handR": (0.12, 0.27, 1.27)}),
+        (0.12, {"hip": (0, -0.24, 0.02), "lean": (-14, 6, 10), "waist": (26, 0, 0), "chest": (22, 0, 0), "footL": (0.18, 0.44, 0.44, -10, 4), "footR": (0.16, 0.36, 0.3, 0, 4), "handL": (0.4, 0.55, 1.44), "handR": (0.2, 0.42, 1.3), "look": (26, 0, 0)}),
+        (0.3, {"hip": (0, -0.5, -0.36), "lean": (-60, 6, 14), "waist": (14, 0, 0), "chest": (12, 0, 0), "footL": (0.22, 0.42, 0.86, -60, 8), "footR": (0.18, 0.4, 0.66, -50, 8), "handL": (0.55, 0.3, 1.7), "handR": (0.4, 0.3, 1.5), "look": (-20, 0, 0)}),
+        (0.5, supine | {"footL": (0.24, 0.5, 0.5, -60, 12), "footR": (0.18, 0.66, 0.34, -60, 14), "look": (-46, 0, 0), "groundR": (0.3, -0.24, 0.24, 1)}),
+        (0.9, supine)])))
     once.append(("knocked", 0.8, keyed([
         (0, {"hip": (0, 0, -0.06), "lean": (4, 0, 0), "handL": (0.3, 0.3, 1.25), "handR": (0.2, 0.25, 1.25)}),
         (0.18, {"hip": (0, -0.12, -0.3), "lean": (-32, -6, 0), "waist": (10, 0, 0), "chest": (12, 0, 0), "footL": (0.16, 0.42, 0.2, -20, 5), "footR": (0.16, 0.3, 0.12, -10, 5), "handL": (0.42, 0.34, 1.35), "handR": (0.16, 0.27, 1.27), "look": (4, 0, 0)}),

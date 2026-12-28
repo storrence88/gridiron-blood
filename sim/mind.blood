@@ -26,18 +26,66 @@ pub fn Game.ball_side(g: Game) -> u64 {
     g.poss
 }
 
-/// Runs at where the carrier is going to be.
-priv fn Game.pursue(g: Game, m: Man, speed: f64) -> Want {
+/// Seconds until a man at `speed` can reach the carrier, if the carrier keeps going the way he's going.
+priv fn Game.meet(g: Game, m: Man, speed: f64) -> f64 {
     let c = g.men[g.ball.holder]
-    let t = std.f64.min(apart(m, c) / std.f64.max(speed, 1.0), 1.6)
-    let t2 = std.f64.min(gap(m.x, m.y, c.x + c.vx * t * 0.8, c.y + c.vy * t * 0.8) / std.f64.max(speed, 1.0), 1.6)
-    let tx = c.x + c.vx * t2 * 0.85
-    let ty = clamp(c.y + c.vy * t2 * 0.85, 0.5, WIDTH - 0.5)
-    let w = head_for(m, tx, ty, speed)
-    // Run through the tackle instead of slowing down for it.
+    let dx = c.x - m.x
+    let dy = c.y - m.y
+    let v = std.f64.max(speed, 1.0)
+    let a = c.vx * c.vx + c.vy * c.vy - v * v
+    let b = dx * c.vx + dy * c.vy
+    let r = dx * dx + dy * dy
+    // Nobody can see further ahead than this.
+    let most: f64 = 2.4
+    if a > -0.5 { return if b < 0.0 { clamp(r / (-2.0 * b), 0.0, most) } else { most } }
+    let root = std.f64.sqrt(std.f64.max(b * b - a * r, 0.0))
+    clamp((-b - root) / a, 0.0, most)
+}
+
+/// Which side of the carrier this man has to keep closed: 1 is toward +y, -1 toward -y, 0 is neither.
+/// The widest free man on each side has it, so there's always somebody outside.
+priv fn Game.edge(g: Game, i: u64) -> f64 {
+    let c = g.men[g.ball.holder]
+    let m = g.men[i]
+    let hand = std.f64.signum(m.y - c.y)
+    let room = if hand > 0.0 { WIDTH - c.y } else { c.y }
+    if room < 5.0 { return 0.0 }
+    let mine = hand * (m.y - c.y)
+    for s in 0..11 {
+        let j = side_of(i) * 11 + s
+        let o = g.men[j]
+        if j == i || o.down > 0.0 || o.lock != NONE || std.f64.abs(o.x - c.x) > 16.0 { continue }
+        if hand * (o.y - c.y) > mine { return 0.0 }
+    }
+    hand
+}
+
+/// Cuts the carrier off. The man on the edge turns him back inside, and everyone else stays on his inside hip.
+priv fn Game.pursue(g: Game, i: u64, speed: f64) -> Want {
+    let m = g.men[i]
+    let c = g.men[g.ball.holder]
+    let d = dir(side_of(g.ball.holder))
+    let near = apart(m, c)
+    let t = g.meet(m, speed)
+    let ahead = d * (m.x - c.x)
+    let tx = c.x + c.vx * t
+    let ty = c.y + c.vy * t
+    let hand: f64 = if ahead > -1.0 { g.edge(i) } else { 0.0 }
+    if near > 1.8 {
+        if hand != 0.0 {
+            // Outside shoulder first. He gives ground before he gives up the edge.
+            ty += hand * clamp(near * 0.16, 0.4, 1.4)
+        } else if near < 12.0 {
+            ty += std.f64.signum(m.y - c.y) * clamp(near * 0.08, 0.0, 0.6)
+        }
+    }
+    let w = head_for(m, tx, clamp(ty, 0.5, WIDTH - 0.5), speed)
     let v = std.f64.hypot(w.x, w.y)
     if v < 0.5 { return w }
-    Want { x: w.x / v * speed, y: w.y / v * speed }
+    // Gather himself when they're running right at each other, so one cut doesn't leave him behind.
+    let closing = ((c.vx - m.vx) * (m.x - c.x) + (c.vy - m.vy) * (m.y - c.y)) / std.f64.max(near, 0.1)
+    let pace = if near < 4.0 && near > 1.6 && ahead > 0.5 && closing > 9.0 { speed * 0.72 } else { speed }
+    Want { x: w.x / v * pace, y: w.y / v * pace }
 }
 
 /// Picks the best of a fan of headings: progress, less the danger near each path.
@@ -96,8 +144,8 @@ priv fn Game.quarterback(g: Game, i: u64) -> Want {
         return head_for(m, m.ax, m.ay, 5.0)
     }
     if play.style == .Pitch {
-        if g.t < 1.3 && std.f64.abs(m.y - m.ay) > 1.2 { return head_for(m, m.ax, m.ay, m.top * 0.9) }
-        return Want { x: dir(g.poss) * m.top * 0.9, y: (m.ay - m.y) * 0.5 }
+        if g.t < 1.3 && std.f64.abs(m.y - m.ay) > 1.2 { return head_for(m, m.ax, m.ay, m.top * 0.82) }
+        return Want { x: dir(g.poss) * m.top * 0.78, y: (m.ay - m.y) * 0.5 }
     }
     if g.t < (if play.style == .Boot { 1.7 } else { 1.0 }) { return head_for(m, m.ax, m.ay, m.top * 0.8) }
     // Slide away from whoever got free.
@@ -247,10 +295,14 @@ priv fn Game.defend(g: Game, i: u64) -> Want {
     let slot = slot_of(i)
     let d = dir(g.poss)
     if g.flow == .Run {
-        let wait: f64 = if g.kind != .Scrimmage || g.caught || slot < 4 { 0.05 } else if slot < 7 { 0.22 } else { 0.5 }
+        let wait: f64 = if g.kind != .Scrimmage || g.caught || slot < 4 { 0.05 } else if slot < 7 { 0.18 } else { 0.45 }
         if g.flow_t > wait + (0.7 - m.skill) * 0.4 {
             let deep_man = g.kind == .Scrimmage && slot >= 9 && !g.caught && d * (g.men[g.ball.holder].x - g.los) < 2.0
-            return g.pursue(m, m.top * (if deep_man { 0.6 } else { 1.0 }))
+            // The end away from the run stays home until it's past the line, in case it comes back.
+            let c = g.men[g.ball.holder]
+            let far_end = g.kind == .Scrimmage && (slot == 0 || slot == 3) && !g.caught && d * (c.x - g.los) < 0.5 && c.vy * (m.y - c.y) < 0.0 && std.f64.abs(m.y - c.y) > 3.0
+            if far_end { return head_for(m, g.los - d * 1.0, c.y + std.f64.signum(m.y - c.y) * 3.0, m.top * 0.75) }
+            return g.pursue(i, m.top * (if deep_man { 0.6 } else { 1.0 }))
         }
         if slot < 4 { return Want { x: -d * 3.0, y: 0.0 } }
     }

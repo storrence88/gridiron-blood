@@ -7,7 +7,7 @@ import { Hud, $, fillKeys } from "./hud.js";
 import { CLUBS, roster, passes } from "./clubs.js";
 import * as sound from "./sound.js";
 
-const STEP = 1 / 60, SAVE = "gridiron-blood-save-4", PREFS = "gridiron-blood-prefs";
+const STEP = 1 / 60, SAVE = "gridiron-blood-save-5", PREFS = "gridiron-blood-prefs";
 const store = { get: (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } } };
 const fail = (e) => { console.error(e); $("fail").hidden = false; $("fail").textContent = "The game couldn't start: " + (e?.message ?? e); };
 
@@ -40,17 +40,17 @@ function readInput() {
 }
 
 let sim, stage, hud, setup, mode = "menu", now, was, left = 0, seen = 0, speed = 1, hold = false, lastTime = 0, lastPhase = -1;
-const choice = { home: 0, away: 3, level: 1, minutes: 3, ...store.get(PREFS) };
+const choice = { home: 0, away: 3, level: 1, minutes: 3, air: 0, ...store.get(PREFS) };
 
 function showChoice() {
   for (const side of [0, 1]) { const c = CLUBS[side ? choice.away : choice.home], box = $("crest" + side); box.style.setProperty("--c", side ? "#eef0ee" : c.main); box.style.setProperty("--t", side ? c.main : c.trim); const mk = (t, s) => { const e = document.createElement(t); e.textContent = s; return e; }; box.replaceChildren(mk("small", side ? "Against" : "You play as"), mk("strong", c.city + " " + c.name), mk("em", c.line)); }
-  $("level" + choice.level).checked = true; $("min" + choice.minutes).checked = true;
+  $("level" + choice.level).checked = true; $("min" + choice.minutes).checked = true; $("air" + choice.air).checked = true;
 }
-function dress() { stage.setClubs(CLUBS[choice.home], CLUBS[choice.away], [roster(choice.home), roster(choice.away)]); }
+function dress() { stage.setClubs(CLUBS[choice.home], CLUBS[choice.away], [roster(choice.home), roster(choice.away)], choice.air); }
 
 function begin(human, saved) {
   setup = saved?.setup ?? { ...choice, human, seed: (Math.random() * 2 ** 31) | 0 };
-  Object.assign(choice, { home: setup.home, away: setup.away }); dress();
+  Object.assign(choice, { home: setup.home, away: setup.away, air: setup.air ?? 0 }); dress();
   if (!(saved && sim.restore(saved.state))) sim.start(setup);
   sim.read(now); was.set(now); seen = now[S.cueCount]; left = 0; speed = 1; lastPhase = -1; hold = true; tapped = 0;
   hud.begin(setup, stage.rosters); stage.snapCamera(); sound.wake(); sound.music(false); mode = "play"; document.activeElement?.blur();
@@ -114,7 +114,7 @@ async function boot() {
   stage = new Stage($("view")); dress(); sim.start({ ...choice, human: NONE, seed: 5 }); sim.read(now); was.set(now);
   const fit = () => stage.resize(innerWidth, innerHeight); addEventListener("resize", fit); fit(); stage.render(0, was, now, 1);
   for (const b of document.querySelectorAll(".turn")) b.onclick = () => { const k = b.dataset.side === "0" ? "home" : "away", o = k === "home" ? "away" : "home"; do choice[k] = (choice[k] + +b.dataset.step + 8) % 8; while (choice[k] === choice[o]); store.set(PREFS, choice); showChoice(); dress(); stage.render(0, was, now, 1); };
-  $("setup").addEventListener("change", (e) => { choice[e.target.name] = +e.target.value; store.set(PREFS, choice); });
+  $("setup").addEventListener("change", (e) => { choice[e.target.name] = +e.target.value; store.set(PREFS, choice); if (e.target.name === "air") { dress(); stage.render(0, was, now, 1); } });
   $("setup").addEventListener("submit", (e) => { e.preventDefault(); begin(0); });
   $("watch").onclick = () => begin(NONE); $("resume").onclick = () => begin(0, store.get(SAVE));
   $("back").onclick = togglePause; $("quit").onclick = toMenu; $("mute").onclick = toggleSound; $("again").onclick = () => { $("pause").close(); begin(setup.human); };

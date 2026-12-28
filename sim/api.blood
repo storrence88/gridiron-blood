@@ -4,7 +4,7 @@ namespace gridiron
 
 /// Doubles in a view: a header, then `VIEW_MAN` for each of the 22 men.
 const VIEW_HEAD: u64 = 80
-const VIEW_MAN: u64 = 10
+const VIEW_MAN: u64 = 11
 
 @export("gb_game_size")
 pub fn api_game_size() -> u32 { std.mem.size_of<Game>().to_u32() }
@@ -118,6 +118,8 @@ pub fn api_view(g: Game, mut out: [f64]) {
         // How fast he is winning the block, in yards a second, and the move that got him loose.
         out[b + 8] = m.drive
         out[b + 9] = m.feat.to_f64()
+        // One more than the carrier he is hanging on to, or zero.
+        out[b + 10] = if m.grab != NONE { m.grab.to_f64() + 1.0 } else { 0.0 }
     }
 }
 

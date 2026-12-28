@@ -165,9 +165,15 @@ pub struct Man {
     pub way: f64
     /// A man he is helping a teammate block.
     pub help: u64
-    /// How the last block ended for him: 0 nothing, 1 swim, 2 rip, 3 flattened. It fades with `feat_t`.
+    /// How the last block ended for him: 0 nothing, 1 swim, 2 rip, 3 flattened. Or a tackle: 4 broke one, 5 missed one, 6 was knocked off his feet. It fades with `feat_t`.
     pub feat: u64
     pub feat_t: f64
+    /// The ball carrier he has his arms around, and for how long.
+    pub grab: u64
+    pub held: f64
+    /// While he's being held: how much fight he has left, and the farthest he got.
+    pub fight: f64
+    pub mark: f64
 }
 
 @repr(C)

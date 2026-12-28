@@ -9,7 +9,7 @@ export const OUTCOMES = ["Nothing", "Tackle", "OutOfBounds", "Incomplete", "Touc
 export const FOULS = ["", "False start", "Delay of game", "Offside", "Holding", "Pass interference"];
 export const CUES = ["", "snap", "throw", "catch", "hit", "whistle", "kick", "score", "flag", "big", "handoff", "juke"];
 export const Button = { Action: 1, Sprint: 2, Trick: 4, Throw: 8, Lob: 256, Away: 512 };
-export const NONE = 99, HEAD = 80, MAN = 10, WIDTH = 53.33, MID = 26.665;
+export const NONE = 99, HEAD = 80, MAN = 11, WIDTH = 53.33, MID = 26.665;
 const STATS = ["rush", "pass", "attempts", "completions", "firsts", "turnovers", "sacks", "flags", "carries", "plays"];
 
 export async function loadSim() {

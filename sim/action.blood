@@ -7,6 +7,8 @@ const POST_HALF: f64 = 3.08
 const BAR: f64 = 3.33
 /// Yards between two men who are locked up.
 const FIT: f64 = 1.02
+/// Yards between a carrier and a man hanging on to him.
+const HUG: f64 = 0.62
 const BLOCK_ORDER: [u64; 11] = [10, 6, 9, 7, 8, 5, 4, 3, 2, 1, 0]
 
 pub fn Game.start_flow(mut g: Game, f: Flow) {
@@ -39,6 +41,7 @@ pub fn Game.give(mut g: Game, i: u64) {
     let changed = side_of(i) != g.ball_side()
     g.ball.holder = i
     g.ball.target = NONE
+    g.let_go()
     g.start_flow(.Run)
     if changed { g.unlock_all() }
     if changed || g.caught {
@@ -82,7 +85,7 @@ priv fn Game.pick_blocks(mut g: Game) {
         for f in 0..11 {
             if taken[f] || f == spared { continue }
             let e = g.men[foes + f]
-            if e.down > 0.0 { continue }
+            if e.down > 0.0 || e.grab != NONE { continue }
             if g.flow == .Pocket && g.kind == .Scrimmage && s >= 6 && f >= 7 && e.job != .Rush { continue }
             if protecting && e.job != .Rush { continue }
             let cost = if protecting { std.f64.abs(m.y - e.y) + std.f64.abs(m.x - e.x) * 0.5 } else { apart(m, e) + gap(e.x, e.y, gx, gy) * 0.45 }
@@ -173,7 +176,7 @@ priv fn Game.grapple(mut g: Game) {
         if m.who == NONE || m.lock != NONE || m.free > 0.0 || m.down > 0.0 || i == g.ball.holder { continue }
         let j = m.who
         let f = g.men[j]
-        if f.lock != NONE || f.free > 0.0 || f.down > 0.0 || f.diving { continue }
+        if f.lock != NONE || f.free > 0.0 || f.down > 0.0 || f.diving || f.grab != NONE { continue }
         if m.help != NONE && g.t < 0.6 { continue }
         if apart(m, f) < (if guarding { 1.5 } else { 1.3 }) { g.engage(i, j, gy) }
     }
@@ -198,7 +201,7 @@ priv fn Game.grapple(mut g: Game) {
             if g.men[t].help == j && apart(g.men[t], f) < 1.6 { edge += 0.1 }
         }
         // Push comes in surges, and nobody wins every one.
-        let base: f64 = if guarding { edge * 4.0 - (if g.human == side { 0.7 } else { 1.15 }) } else { 0.7 + edge * 4.0 + (if play.style == .Draw && !g.caught && g.t < 2.2 { 1.2 } else if std.f64.abs(play.lane) > 5.0 { -0.25 } else { 0.0 }) }
+        let base: f64 = if guarding { edge * 4.0 - (if g.human == side { 0.7 } else { 1.15 }) } else { 0.7 + edge * 4.0 + (if play.style == .Draw && !g.caught && g.t < 2.2 { 1.6 } else if std.f64.abs(play.lane) > 5.0 { -0.25 } else { 0.0 }) }
         let surge = b.surge
         if g.chance(TICK * 2.6) { surge = clamp(base + g.wobble() * 0.85, -2.6, 2.6) }
         let drive = b.drive + clamp(surge - b.drive, -8.0 * TICK, 8.0 * TICK)
@@ -261,6 +264,8 @@ pub fn Game.spread(mut g: Game, room: f64) {
             let a = g.men[i]
             let b = g.men[j]
             if a.down > 0.0 || b.down > 0.0 { continue }
+            // Tacklers pile on closer than anybody else gets.
+            if a.grab == j || b.grab == i { continue }
             let r = apart(a, b)
             if r < room && r > 0.001 {
                 let push = (room - r) * part / r
@@ -278,6 +283,7 @@ priv fn Game.move_men(mut g: Game) {
     for i in 0..22 {
         if g.men[i].lock == NONE { wants[i] = g.think(i) }
     }
+    g.drag(mut wants)
     for i in 0..22 {
         let m = g.men[i]
         if m.lock == NONE {
@@ -328,54 +334,202 @@ priv fn Game.move_men(mut g: Game) {
     }
 }
 
-priv fn Game.tackles(mut g: Game) {
+/// How many men have hold of the ball carrier.
+pub fn Game.holders(g: Game) -> u64 {
+    let n: u64 = 0
+    for i in 0..22 {
+        if g.men[i].grab != NONE { n += 1 }
+    }
+    n
+}
+
+/// Everybody lets go.
+priv fn Game.let_go(mut g: Game) {
+    for i in 0..22 { g.men[i].grab = NONE }
+}
+
+/// A tackler gets his arms around the carrier. The first one slows him, and the rest help.
+priv fn Game.wrap(mut g: Game, i: u64, h: u64) {
+    if g.holders() == 0 {
+        g.men[h].fight = 1.0
+        g.men[h].mark = g.men[h].x
+        g.cue(.Hit)
+    }
+    g.unlock(i)
+    g.men[i].grab = h
+    g.men[i].held = 0.0
+    g.men[i].diving = false
+    g.men[i].burst = 0.0
+    // The hit takes most of his speed, and some of the tackler's goes into him.
+    let share: f64 = 0.55 + (g.men[h].power - 0.5) * 0.4
+    g.men[h].vx = g.men[h].vx * share + g.men[i].vx * 0.18
+    g.men[h].vy = g.men[h].vy * share + g.men[i].vy * 0.18
+}
+
+/// The carrier goes down where he is, or at the farthest spot he reached if he was driven back.
+priv fn Game.bring_down(mut g: Game, by: u64, big: bool) {
     let h = g.ball.holder
-    if h == NONE { return }
     let side = side_of(h)
     let c = g.men[h]
+    let d = dir(side)
+    let held = g.holders()
+    for i in 0..22 {
+        if g.men[i].grab == h || i == by { g.men[i].down = 0.9 }
+    }
+    let x = if held > 0 && d * (c.mark - c.x) > 0.0 { c.mark } else { c.x }
+    if big {
+        g.men[h].feat = 6
+        g.men[h].feat_t = 1.0
+        g.men[h].vx = g.men[by].vx * 0.5
+        g.men[h].vy = g.men[by].vy * 0.5
+    }
+    g.let_go()
+    // More hands on him, and harder hits, shake more balls loose.
+    let slip: f64 = 0.007 + (if big { 0.022 } else { 0.0 }) + (if held > 1 { 0.005 } else { 0.0 })
+    let loose = g.flow == .Run && !g.trying && g.chance(slip)
+    if loose {
+        // Whoever is closest falls on it.
+        let (near, r) = g.nearest_foe(c.x, c.y, side)
+        if near != NONE && r < 3.0 && g.chance(0.6) {
+            g.star = near
+            g.men[h].down = 2.0
+            g.whistle(.Fumble, c.x, c.y, other(side))
+            return
+        }
+    }
+    g.men[h].down = 2.0
+    let sacked = g.flow == .Pocket
+    g.star = if sacked { by } else { h }
+    // A man who still has his legs falls forward.
+    let fall = if big { 0.0 } else { clamp(c.vx * 0.08, -0.6, 0.6) }
+    g.down_at(if sacked { .Sack } else { .Tackle }, x + fall, c.y, side)
+}
+
+/// The carrier gets away from one man.
+priv fn Game.shake_off(mut g: Game, i: u64, h: u64) {
+    let m = g.men[i]
+    let hard = m.diving || g.chance(0.35)
+    g.men[i].grab = NONE
+    g.men[i].cool = 0.9
+    g.men[i].vx = m.vx * 0.35
+    g.men[i].vy = m.vy * 0.35
+    g.men[i].feat = 5
+    g.men[i].feat_t = 0.6
+    // Some of them slide right off onto the grass.
+    if hard && !m.diving { g.men[i].down = 1.0 }
+    g.men[h].feat = 4
+    g.men[h].feat_t = 0.5
+}
+
+/// Tries to get hold of the carrier, then sees how it goes for the men who have him.
+priv fn Game.tackles(mut g: Game) {
+    let h = g.ball.holder
+    if h == NONE {
+        g.let_go()
+        return
+    }
+    let side = side_of(h)
     for s in 0..11 {
         let i = other(side) * 11 + s
         let m = g.men[i]
-        if m.down > 0.0 || m.cool > 0.0 { continue }
+        let c = g.men[h]
+        if m.down > 0.0 || m.cool > 0.0 || m.grab != NONE { continue }
         let mine = i == g.controlled && g.human == side_of(i)
         let reach: f64 = if m.diving { 1.8 } else if mine { 1.3 } else { 1.1 }
-        if apart(m, c) > reach { continue }
-        let p = 0.70 + (m.skill - 0.65) * 0.9 - (c.power - 0.4) * 0.5
-        if g.flow == .Pocket { p = 0.8 }
-        if m.lock != NONE { p *= 0.22 }
+        let n = std.f64.max(apart(m, c), 0.1)
+        if n > reach { continue }
+        let on = g.holders()
+        let nx = (c.x - m.x) / n
+        let ny = (c.y - m.y) / n
+        // How hard they come together, and whether he's chasing or meeting him.
+        let impact = (m.vx - c.vx) * nx + (m.vy - c.vy) * ny
+        let p = 0.85 + (m.skill - 0.65) * 0.9 - (c.power - 0.4) * 0.5
+        if g.flow == .Pocket { p = 0.84 }
+        if m.lock != NONE { p *= 0.2 }
         // It takes more than one man to stop a sneak cold.
         if g.t < 1.1 && g.play().style == .Sneak && g.kind == .Scrimmage { p *= 0.4 }
-        if m.diving { p *= 0.85 }
+        if m.diving { p *= 0.82 }
         if mine { p += 0.12 }
         if c.burst > 0.0 && !c.diving { p *= 0.35 }
-        if g.chance(clamp(p, 0.05, 0.96)) {
-            g.men[i].down = 0.9
-            g.cue(.Hit)
-            let loose = g.flow == .Run && !g.trying && g.chance(0.011)
-            if loose {
-                // Whoever is closest falls on it.
-                let (near, r) = g.nearest_foe(c.x, c.y, side)
-                if near != NONE && r < 3.0 && g.chance(0.6) {
-                    g.star = near
-                    g.men[h].down = 2.0
-                    g.whistle(.Fumble, c.x, c.y, other(side))
-                    return
-                }
+        // A man who's already being held is easy to pile onto.
+        if on > 0 { p = if m.lock != NONE { 0.03 } else { 0.95 } }
+        if g.chance(clamp(p, 0.02, 0.97)) {
+            let level = clamp((impact - 6.0) * 0.075 + (m.power - c.power) * 0.5, 0.0, 0.7)
+            let big = m.lock == NONE && !m.diving && impact > 5.0 && g.chance(level)
+            // A dive takes his legs, so there's nothing left to drag.
+            let low = m.diving && g.chance(0.8)
+            if big || low {
+                g.cue(.Hit)
+                g.bring_down(i, big)
+                return
             }
-            g.men[h].down = 2.0
-            g.star = h
-            let fall = clamp(c.vx * 0.08, -0.6, 0.6)
-            let sacked = g.flow == .Pocket
-            if sacked { g.star = i }
-            g.down_at(if sacked { .Sack } else { .Tackle }, c.x + fall, c.y, side)
+            g.wrap(i, h)
+            continue
+        }
+        g.shake_off(i, h)
+        g.men[h].vx *= 0.66
+        g.men[h].vy *= 0.66
+        g.unlock(i)
+    }
+    let n = g.holders()
+    if n == 0 { return }
+    let c = g.men[h]
+    let d = dir(side)
+    if d * (c.x - c.mark) > 0.0 { g.men[h].mark = c.x }
+    // The person fights for more by working the buttons.
+    let work = side == g.human && h == g.controlled && g.hit(ACTION | TRICK)
+    let drain: f64 = 0.0
+    for i in 0..22 {
+        let m = g.men[i]
+        if m.grab != h { continue }
+        g.men[i].held = m.held + TICK
+        drain += clamp(2.0 + (m.power - c.power) * 1.6 + (m.skill - 0.65) * 1.2, 0.6, 2.6)
+        let away: f64 = 0.42 * std.f64.exp((c.power - m.power) * 2.6 - (m.skill - 0.65) * 2.0)
+        if n == 1 && g.flow != .Pocket && (g.chance(away * TICK) || (work && g.chance(0.10 + (c.power - 0.5) * 0.15))) {
+            g.shake_off(i, h)
+            g.cue(.Juke)
             return
         }
-        g.men[i].cool = 0.85
-        g.men[i].vx *= 0.35
-        g.men[i].vy *= 0.35
-        g.men[h].vx *= 0.62
-        g.men[h].vy *= 0.62
-        g.unlock(i)
+    }
+    if g.flow == .Pocket { drain *= 2.2 }
+    if n > 2 { drain *= 1.6 }
+    g.men[h].fight = c.fight - drain * TICK * (0.7 + g.rand() * 0.6)
+    if work { g.men[h].fight += 0.03 }
+    if g.men[h].fight <= 0.0 {
+        let by = NONE
+        let long: f64 = -1.0
+        for i in 0..22 {
+            if g.men[i].grab == h && g.men[i].held > long {
+                long = g.men[i].held
+                by = i
+            }
+        }
+        g.bring_down(by, false)
+    }
+}
+
+/// Moves the pile: the carrier's legs against everybody hanging on to him.
+priv fn Game.drag(mut g: Game, mut wants: [Want; 22]) {
+    let h = g.ball.holder
+    if h == NONE { return }
+    let n = g.holders()
+    if n == 0 { return }
+    let c = g.men[h]
+    let d = dir(side_of(h))
+    let legs: f64 = (if n == 1 { 0.34 } else if n == 2 { 0.17 } else { 0.05 }) * (0.7 + c.power * 0.6) * (0.4 + c.fight * 0.6)
+    // Each extra man shoves him back the way he came.
+    let shove: f64 = if n > 1 { (n - 1).to_f64() * 0.75 } else { 0.0 }
+    wants[h] = Want { x: wants[h].x * legs - d * shove, y: wants[h].y * legs }
+    for i in 0..22 {
+        let m = g.men[i]
+        if m.grab != h { continue }
+        // He keeps his grip on the side he took hold of, and trails a little.
+        let r = std.f64.max(apart(m, c), 0.1)
+        let tx = c.x + (m.x - c.x) / r * HUG
+        let ty = c.y + (m.y - c.y) / r * HUG
+        g.men[i].vx = c.vx + clamp((tx - m.x) * 9.0, -4.0, 4.0)
+        g.men[i].vy = c.vy + clamp((ty - m.y) * 9.0, -4.0, 4.0)
+        wants[i] = Want { x: g.men[i].vx, y: g.men[i].vy }
     }
 }
 
@@ -624,6 +778,7 @@ priv fn Game.obey(mut g: Game) {
     } else {
         g.stamina = std.f64.min(g.stamina + TICK * 0.12, 1.0)
     }
+    if g.ball.holder == i && g.holders() > 0 { return }
     if g.ball.holder == i && g.flow == .Pocket {
         if !g.play().passing() { return }
         if g.hit(AWAY) {
@@ -672,7 +827,7 @@ pub fn Game.switch_man(mut g: Game) {
     for s in 0..11 {
         let i = g.human * 11 + s
         let m = g.men[i]
-        if i == g.controlled || m.down > 0.0 || m.lock != NONE { continue }
+        if i == g.controlled || m.down > 0.0 || m.lock != NONE || m.grab != NONE { continue }
         let r = gap(m.x, m.y, x, y)
         if r < near {
             near = r
@@ -740,7 +895,7 @@ priv fn Game.pocket(mut g: Game) {
         }
         _ => {
             // Past the line he's a runner like anybody else.
-            if d * (g.men[q].x - g.los) > 0.3 { g.give(q) } else if g.auto(g.poss) { g.read_field() }
+            if d * (g.men[q].x - g.los) > 0.3 { g.give(q) } else if g.auto(g.poss) && g.holders() == 0 { g.read_field() }
         }
     }
 }
@@ -762,7 +917,7 @@ pub fn Game.live(mut g: Game) {
             if h != NONE && g.auto(side_of(h)) && g.men[h].cool <= 0.0 {
                 let c = g.men[h]
                 let (_, near) = g.nearest_foe(c.x, c.y, side_of(h))
-                if near < 2.2 && g.chance(TICK * 1.1) {
+                if near < 2.2 && g.holders() == 0 && g.chance(TICK * 1.1) {
                     g.men[h].burst = 0.4
                     g.men[h].cool = 1.8
                 }

@@ -9,5 +9,6 @@ if [ "${1:-}" != "--fast" ]; then (cd sim && blood check && blood test && blood 
 printf 'export const WASM = "%s";\n' "$(base64 < dist/sim.wasm | tr -d '\n')" > dist/sim.wasm.js
 cp -r web/* dist/
 # The Blender models, made by art/build.sh, travel inside a script so the page never has to fetch them.
-{ echo "export const MODELS = {"; for f in art/out/*.glb; do printf '%s: "%s",\n' "$(basename "$f" .glb)" "$(base64 < "$f" | tr -d '\n')"; done; echo "};"; } > dist/models.js
+{ echo "export const MODELS = {"; for f in art/out/*.glb; do printf '%s: "%s",\n' "$(basename "$f" .glb)" "$(base64 < "$f" | tr -d '\n')"; done; echo "};"
+  echo "export const PICTURES = {"; for f in art/out/*.jpg; do printf '%s: "%s",\n' "$(basename "$f" .jpg)" "$(base64 < "$f" | tr -d '\n')"; done; echo "};"; } > dist/models.js
 echo "Built dist/. Serve it with: python3 -m http.server -d dist 8000"

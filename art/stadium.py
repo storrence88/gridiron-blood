@@ -2,7 +2,7 @@
 
 Run with Blender's Python: python art/stadium.py
 Writes art/stadium.blend and art/out/stadium.glb. Yards, Z up, +Y toward the end zone the home side attacks.
-Each object is named for the finish the game gives it; see web/stadium.js.
+The men along the sideline come from art/player.py. Each object is named for the finish the game gives it; see web/stadium.js.
 """
 import math
 import os
@@ -73,11 +73,14 @@ def stands():
     steel = [box("press", (-73.4, 0, 27.4), (7, 46, 5.4)), box("lid", (-72.6, 0, 30.5), (10, 48, 0.6))]
     glass = [box("glass", (-69.8, 0, 27.9), (0.4, 44, 2.6))]
     steel += rail
-    white = []
+    white, lamps = [], []
     for x in (-1, 1):
         # Canopies over the upper decks, on trusses.
         roof = loft("roof", [((x * 58, y, 34.2), 15, 0.25, (1, 0, x * -0.13), (0, 0, 1), 8) for y in (-50, -25, 0, 25, 50)], 8)
         white.append(roof)
+        for y in range(-48, 49, 6):  # a row of lights along the front edge of the roof
+            steel.append(box("tray", (x * 43.4, y, 36.4), (0.5, 4.6, 0.7)))
+            lamps.append(box("lamp", (x * 43.15, y, 36.1), (0.3, 4.2, 0.45)))
         for y in range(-48, 49, 16):
             steel.append(tube("post", [(x * 70, y, 23), (x * 70.5, y, 32.6)], 0.22, 6))
             steel.append(tube("arm", [(x * 70, y, 28), (x * 58, y, 34)], 0.14, 5))
@@ -88,11 +91,11 @@ def stands():
             steel.append(box("rack", (px, y * 1.12, 44), (10, 0.6, 6), face))
             for i in range(5):
                 for j in range(3):
-                    white.append(ball("lamp", Vector((px, y * 1.12, 44)) + face @ Vector(((i - 2) * 1.9, -0.5 if y > 0 else 0.5, (j - 1) * 1.8)), (0.75, 0.35, 0.75), 8, 5))
+                    lamps.append(ball("lamp", Vector((px, y * 1.12, 44)) + face @ Vector(((i - 2) * 1.9, -0.5 if y > 0 else 0.5, (j - 1) * 1.8)), (0.75, 0.35, 0.75), 8, 5))
     # The scoreboard behind the open end.
     steel += [box("board", (0, 105.6, 24), (47, 2, 16)), box("leg", (-15, 106, 8), (2, 2, 17)), box("leg", (15, 106, 8), (2, 2, 17))]
     club.append(box("crown", (0, 105.4, 33.2), (47, 2.4, 2.4)))
-    return {"concrete": concrete, "steel": steel, "club": club, "glass": glass, "white": white}
+    return {"concrete": concrete, "steel": steel, "club": club, "glass": glass, "white": white, "lamp": lamps}
 
 
 def goalpost():
@@ -119,23 +122,20 @@ def sideline():
     return {"steel": steel, "white": white, "club": club}
 
 
-def person(stand):
-    """Someone in the seats, or on the sideline. Few faces, because there are thousands."""
-    h = 0.98 if stand else 0.42
+def person():
+    """Someone in the seats. Few faces, because there are thousands."""
+    h = 0.42
     f = Vector((0, -1, 0))
     parts = [loft("body", [((0, 0, h), 0.17, 0.12), ((0, 0.01, h + 0.42), 0.23, 0.13), ((0, 0.02, h + 0.58), 0.09, 0.08)], 6, (False, True))]
     for x in (-1, 1):
         parts.append(tube("arm", [(x * 0.24, 0, h + 0.46), (x * 0.25, -0.18, h + 0.1)], 0.06, 3, (False, True)))
     head = ball("head", (0, 0, h + 0.75), (0.115, 0.13, 0.15), 6, 4)
-    if stand:
-        legs = [tube("leg", [(x * 0.1, 0, h + 0.02), (x * 0.13, 0, 0)], 0.1, 4, (False, False)) for x in (-1, 1)]
-    else:
-        legs = [loft("lap", [((0, 0, h + 0.06), 0.18, 0.1, (1, 0, 0), (0, 0, 1)), (f * 0.42 + Vector((0, 0, h + 0.04)), 0.17, 0.08, (1, 0, 0), (0, 0, 1))], 4)]
+    legs = [loft("lap", [((0, 0, h + 0.06), 0.18, 0.1, (1, 0, 0), (0, 0, 1)), (f * 0.42 + Vector((0, 0, h + 0.04)), 0.17, 0.08, (1, 0, 0), (0, 0, 1))], 4)]
     face, hair, denim = (0.46, 0.25, 0.16), (0.16, 0.09, 0.05), (0.09, 0.12, 0.22)
     marks = [(1, 1, 1)] * sum(len(o.data.vertices) for o in parts)
     marks += [hair if v.co.z > h + 0.8 or v.co.y > 0.06 else face for v in head.data.vertices]
     marks += [denim] * sum(len(o.data.vertices) for o in legs)
-    ob = join("stander" if stand else "sitter", parts + [head] + legs)
+    ob = join("sitter", parts + [head] + legs)
     shade(ob, 0.4, 0.8, 0.5, 24, lambda v: marks[v.index])
     return ob
 
@@ -181,10 +181,10 @@ if __name__ == "__main__":
         ob = join(group, [o for obs in made.values() for o in obs])
         shade(ob, 0.8, 0.9, 0.5, 24)
         out.append(ob)
-    out += [person(False), person(True), football()]
+    out += [person(), football()]
     for ob in out[1:]:
         for p in ob.data.polygons:
-            p.use_smooth = ob.name in ("ball", "post", "sitter", "stander") and len(p.vertices) < 20
+            p.use_smooth = ob.name in ("ball", "post", "sitter") and len(p.vertices) < 20
     for ob in out:
         print(ob.name, "triangles", sum(len(p.vertices) - 2 for p in ob.data.polygons))
     os.makedirs(HERE + "/out", exist_ok=True)
