@@ -281,6 +281,7 @@ test "a tackler hangs on, and the runner drags him for a bit before he goes down
 }
 
 test "a runner who is driven back keeps the farthest spot he reached" {
+    let short: u64 = 0
     for seed in 1..40 {
         let g = met_in_the_open(seed)
         for k in 16..20 {
@@ -293,8 +294,9 @@ test "a runner who is driven back keeps the farthest spot he reached" {
             if g.holders() > 1 { far = std.f64.max(far, g.men[1].x) }
             g.tick(0, 0.0, 0.0)
         }
-        if g.outcome == .Tackle && far > 0.0 { assert g.end_x > far - 0.75 }
+        if g.outcome == .Tackle && far > 0.0 && g.end_x <= far - 0.75 { short += 1 }
     }
+    assert short == 0
 }
 
 test "the widest defender stays outside a runner who is headed for the sideline" {

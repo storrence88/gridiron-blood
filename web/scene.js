@@ -321,7 +321,9 @@ if (phase === Phase.PreSnap && scrim) stand = offense ? (slot === 8 ? "center" :
     if (now > 1) this.renderer.setPixelRatio(Math.max(1, now * 0.8));
     else if (this.sun.shadow.mapSize.x > 2048) { this.sun.shadow.mapSize.set(2048, 2048); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
     else if (this.lens.on) this.lens.on = false;
-    else if (now > 0.75) this.renderer.setPixelRatio(0.75); else this.place.thin();
+    else if (now > 0.75) this.renderer.setPixelRatio(0.75);
+    // Once is enough: a slow machine still gets a crowd.
+    else if (!this.place.thinned) { this.place.thinned = true; this.place.thin(); }
   }
 
   /** A slow circle around midfield, behind the menu. */

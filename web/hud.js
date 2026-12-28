@@ -1,5 +1,5 @@
 // Everything drawn over the field: the score, the call sheet, messages and stats.
-import { S, Phase, Kind, Flow, Job, NONE, OUTCOMES, FOULS, stats } from "./sim.js";
+import { HEAD, MAN, S, Phase, Kind, Flow, Job, NONE, OUTCOMES, FOULS, stats } from "./sim.js";
 import { CLUBS, OFFENSE, DEFENSE, KNEEL, PUNT, KICK, passes } from "./clubs.js";
 
 export const $ = (id) => document.getElementById(id);
@@ -8,7 +8,7 @@ const ORD = ["", "1st", "2nd", "3rd", "4th", "OT"];
 const TABS = { offense: [["run", "Runs"], ["pass", "Passes"], ["special", "Kicks and kneel"]], defense: [["zone", "Zone"], ["man", "Man to man"], ["blitz", "Blitz"]] };
 export const KEYS = [
   ["Everywhere", [["WASD", "or arrow keys: move"], ["Shift", "sprint"], ["T", "timeout"], ["C", "camera height"], ["P", "pause"], ["M", "sound"]]],
-  ["With the ball", [["Space", "snap, then dive"], ["1–5", "throw to that man"], ["Q", "hold for a lob"], ["X", "throw it away"], ["E", "juke"]]],
+  ["With the ball", [["Space", "snap, then dive"], ["1–5", "throw to that man"], ["Q", "hold for a lob"], ["X", "throw it away"], ["E", "juke"], ["Space E", "tap fast to fight out of a tackle"]]],
   ["Calling a play", [["WASD", "or arrows: pick"], ["Q E", "runs, passes, kicks"], ["Space", "call it"]]],
   ["Option runs", [["E", "keep it, or pitch it"]]],
   ["On defense", [["E", "switch to the nearest man"], ["Space", "dive, or fight off a block"]]],
@@ -63,6 +63,11 @@ export class Hud {
     const run = phase === Phase.Live && human !== NONE; $("stamina").hidden = !run; if (run) $("stamina").firstElementChild.style.width = v[S.stamina] * 100 + "%";
   }
 
+  /** Is a defender hanging on to the runner? */
+  wrapped(v) {
+    for (let i = 0; i < 22; i++) if (v[HEAD + i * MAN + 10] === v[S.holder] + 1) return true;
+    return false;
+  }
   hints(v, human, phase, mine) {
     let h = "";
     if (human === NONE) h = "F:Speed|P:Pause|C:Camera";
@@ -70,6 +75,7 @@ export class Hud {
     else if (phase === Phase.PreSnap && v[S.kind] === Kind.Scrimmage) h = mine ? "Space:Snap" + (v[S.running] ? "|T:Timeout" : "") : "WASD:Move your man before the snap";
     else if (phase === Phase.Live && mine && v[S.flow] === Flow.Pocket && passes(v[S.offCall])) h = "1–5:Throw|Q:Hold for a lob|X:Throw it away|WASD:Move";
     else if (phase === Phase.Live && mine && v[S.flow] === Flow.Pocket && OFFENSE[v[S.offCall]].option) h = OFFENSE[v[S.offCall]].option === "keep" ? "E:Keep it|WASD:Then run" : "E:Pitch to the back|WASD:Run|Shift:Sprint";
+    else if (phase === Phase.Live && v[S.holder] === v[S.controlled] && v[S.flow] === Flow.Run && this.wrapped(v)) h = "Space:Tap fast to break free";
     else if (phase === Phase.Live && v[S.holder] === v[S.controlled] && v[S.flow] === Flow.Run) h = "WASD:Run|Shift:Sprint|E:Juke|Space:Dive";
     else if (phase === Phase.Live && !mine && v[S.kind] !== Kind.FieldGoal && v[S.flow] !== Flow.Kicked) h = "WASD:Chase|Shift:Sprint|E:Switch|Space:Dive";
     else if (phase === Phase.Dead) h = "Space:Continue";

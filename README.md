@@ -28,6 +28,7 @@ python3 -m http.server -d dist 8000      # then open http://localhost:8000
 | Throw it away | X | |
 | Juke, or switch defender | E | B |
 | Keep it, or pitch it, on an option run | E | B |
+| Fight out of a tackle (tap fast) | Space or E | A or B |
 | Change section on the call sheet | Q, E | LB, RB |
 | Timeout, camera, pause, sound | T, C, P, M | Start pauses |
 
@@ -47,6 +48,9 @@ always follows the screen. On defense a yellow arrow marks your man. Let go of t
 | `sim/rules.blood` | Downs, clock, scoring, penalties |
 | `sim/api.blood` | The functions the page calls |
 | `web/` | Drawing, sound, menus and input |
+| `web/uniform.js`, `web/figures.js` | Uniforms, skin and gear for each man, and how his moves blend |
+| `web/weather.js` | The four skies: afternoon, night, rain and snow. They change the look, not the football |
+| `web/turf.js`, `web/lens.js` | The grass with its paint, wear and wet, and the final color, glow and tone |
 | `art/` | Blender scripts for the players, their moves, the ball and the stadium, with the `.blend` files they make |
 | `tools/season.mjs` | Computer against computer, with averages, for balance |
 | `tools/pilot.mjs` | A scripted person against the computer, for fairness and hangs |
@@ -57,6 +61,11 @@ runs 60 ticks a second from a seed, so the same seed and buttons replay the same
 Blocking lives in `grapple` in `sim/action.blood`. Two men who lock up push in surges, work around
 each other, and break apart with a swim, a rip or one of them on his back. The page only draws what
 the view says: whom a man is locked with, how fast he's winning and which move ended it.
+
+A tackle starts as a hit in `tackles` and becomes a hold in `wrap`. Each man who holds on drains the
+runner's `fight`, which falls faster with help. The runner drags them for extra yards until it runs out,
+or breaks loose. In `sim/mind.blood`, `pursue` sends defenders to where the runner will be, and `edge`
+picks the widest free man to stay outside of him.
 
 Enum order in `sim/types.blood` is mirrored in `sim/codes.blood` and `web/sim.js`, and
 the lists in `web/clubs.js` follow `PLAYS`, `SHELLS` and `CLUBS`. Change them together.
