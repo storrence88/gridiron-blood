@@ -72,15 +72,15 @@ export class Figure {
     const n = bones.length; this.hips = new Float32Array(3); this.want = new Float32Array(n * 4); this.wantHips = new Float32Array(3);
     this.slip = Array.from({ length: n }, () => new THREE.Quaternion()); this.slipHips = new Float32Array(3); this.slipping = 0; this.push = new THREE.Vector2(); this.root.rotation.order = "YXZ";
     this.phase = Math.random(); this.clock = Math.random() * 9; this.act = null; this.layers = { tuck: 0, pocket: 0, reach: 0, block: 0, hang: 0, wrapped: 0 }; this.steps = Math.random(); this.drive = 0; this.fresh = true;
-    this.hipTurn = 0; this.feet = LEGS.map(() => ({ at: new THREE.Vector3(), off: new THREE.Vector3(), held: false, lift: 0 }));
+    this.hipTurn = 0; this.feet = LEGS.map(() => ({ at: new THREE.Vector3(), off: new THREE.Vector3(), now: new THREE.Vector3(), held: false, landed: false, lift: 0 }));
   }
 
-  dress(k, who, slot, offense) {
+  dress(k, who, slot, offense, soil) {
     const key = who.number + "/" + who.last + "/" + offense;
     if (this.key === key && this.k === k) return;
     this.key = key; this.k = k;
     const wear = outfit(who, slot, offense), line = offense ? slot > 5 : slot < 4;
-    this.mesh.material = suit(k, who, wear); this.mesh.geometry = body(man.geometry, wear.on);
+    this.mesh.material = suit(k, who, wear, soil); this.mesh.geometry = body(man.geometry, wear.on);
     this.mesh.morphTargetInfluences[0] = line ? 0.75 + who.build * 0.45 : who.build * 0.3 - 0.05;
     this.tilt.scale.setScalar(TALL * (line ? 1.02 + who.build * 0.03 : 0.96 + who.build * 0.06));
   }
@@ -183,7 +183,7 @@ export class Figure {
     const free = this.lying || (this.act && this.act.mask === man.masks.all) || dt <= 0;
     this.root.updateWorldMatrix(true, true);
     LEGS.forEach((side, k) => {
-      const f = this.feet[k], leg = LEG[k].map((n) => this.bones[man.index[n]]), [H, K, A] = [P[0], P[1], P[2]]; leg.forEach((b, i) => P[i].setFromMatrixPosition(b.matrixWorld));
+      const f = this.feet[k], leg = LEG[k].map((n) => this.bones[man.index[n]]), [H, K, A] = [P[0], P[1], P[2]]; leg.forEach((b, i) => P[i].setFromMatrixPosition(b.matrixWorld)); f.now.copy(A);
       if (free || this.jumped) { f.held = false; f.off.set(0, 0, 0); f.lift = 0; if (free) return; }
       const down = A.y < LOW;
       if (f.held) {
@@ -191,9 +191,9 @@ export class Figure {
         if (!down || f.off.length() > FAR) { f.held = false; f.lift = down ? 1 : 0; }
       } else {
         f.off.multiplyScalar(Math.exp(-dt * 16)); f.lift = Math.max(0, f.lift - dt * 6);
-        if (down && f.lift <= 0) { f.held = true; f.at.set(A.x + f.off.x, 0, A.z + f.off.z); }
+        if (down && f.lift <= 0) { f.held = f.landed = true; f.at.set(A.x + f.off.x, 0, A.z + f.off.z); }
       }
-      const T = P[3].copy(A).add(f.off); T.y += Math.sin(Math.PI * f.lift) * 0.09;
+      const T = P[3].copy(A).add(f.off); T.y += Math.sin(Math.PI * f.lift) * 0.09; f.now.copy(T);
       if (T.distanceToSquared(A) > 1e-6) this.reachFoot(leg, H, K, A, T);
     });
   }

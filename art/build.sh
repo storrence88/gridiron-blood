@@ -4,3 +4,4 @@ set -eu
 cd "$(dirname "$0")"
 "${PYTHON:-python3}" player.py
 "${PYTHON:-python3}" stadium.py
+"${PYTHON:-python3}" people.py

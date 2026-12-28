@@ -45,6 +45,7 @@
     <fieldset><legend>Difficulty</legend><label><input type="radio" name="level" id="level0" value="0">Rookie</label><label><input type="radio" name="level" id="level1" value="1" checked>Starter</label><label><input type="radio" name="level" id="level2" value="2">All-star</label></fieldset>
     <fieldset><legend>Minutes a quarter</legend><label><input type="radio" name="minutes" id="min2" value="2">2</label><label><input type="radio" name="minutes" id="min3" value="3" checked>3</label><label><input type="radio" name="minutes" id="min5" value="5">5</label></fieldset>
     <fieldset><legend>Sky</legend><label><input type="radio" name="air" id="air0" value="0" checked>Afternoon</label><label><input type="radio" name="air" id="air1" value="1">Night</label><label><input type="radio" name="air" id="air2" value="2">Rain</label><label><input type="radio" name="air" id="air3" value="3">Snow</label></fieldset>
+    <fieldset><legend>Graphics</legend><label><input type="radio" name="look1" data-look value="0">Low</label><label><input type="radio" name="look1" data-look value="1">Medium</label><label><input type="radio" name="look1" data-look value="2" checked>High</label></fieldset>
     <div class="mix"><label>Sound <input type="range" min="0" max="100" data-mix="sound"></label><label>Music <input type="range" min="0" max="100" data-mix="music"></label></div>
     <div class="go"><button type="submit" id="play" disabled>Loading</button><button type="button" id="resume" hidden>Resume game</button><button type="button" id="watch" disabled>Watch the computer play</button></div>
   </form>
@@ -54,7 +55,7 @@
 <dialog id="pause">
   <h2 id="pauseTitle">Paused</h2>
   <table id="stats"></table>
-  <div class="mix"><label>Sound <input type="range" min="0" max="100" data-mix="sound"></label><label>Music <input type="range" min="0" max="100" data-mix="music"></label></div>
+  <div class="tune"><fieldset><legend>Graphics</legend><label><input type="radio" name="look2" data-look value="0">Low</label><label><input type="radio" name="look2" data-look value="1">Medium</label><label><input type="radio" name="look2" data-look value="2" checked>High</label></fieldset><div class="mix"><label>Sound <input type="range" min="0" max="100" data-mix="sound"></label><label>Music <input type="range" min="0" max="100" data-mix="music"></label></div></div>
   <div class="go"><button id="back" type="button" autofocus>Back to the game</button><button id="again" type="button" hidden>Play again</button><button id="mute" type="button">Sound: on</button><button id="quit" type="button">Main menu</button></div>
   <div class="keys" id="keys2"></div>
 </dialog>

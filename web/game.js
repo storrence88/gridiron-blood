@@ -40,19 +40,23 @@ function readInput() {
 }
 
 let sim, stage, hud, setup, mode = "menu", now, was, left = 0, seen = 0, speed = 1, hold = false, lastTime = 0, lastPhase = -1;
-const choice = { home: 0, away: 3, level: 1, minutes: 3, air: 0, ...store.get(PREFS) };
+const choice = { home: 0, away: 3, level: 1, minutes: 3, air: 0, look: 2, ...store.get(PREFS) };
 
 function showChoice() {
   for (const side of [0, 1]) { const c = CLUBS[side ? choice.away : choice.home], box = $("crest" + side); box.style.setProperty("--c", side ? "#eef0ee" : c.main); box.style.setProperty("--t", side ? c.main : c.trim); const mk = (t, s) => { const e = document.createElement(t); e.textContent = s; return e; }; box.replaceChildren(mk("small", side ? "Against" : "You play as"), mk("strong", c.city + " " + c.name), mk("em", c.line)); }
-  $("level" + choice.level).checked = true; $("min" + choice.minutes).checked = true; $("air" + choice.air).checked = true;
+  $("level" + choice.level).checked = true; $("min" + choice.minutes).checked = true; $("air" + choice.air).checked = true; showLook();
 }
+function showLook() { for (const i of document.querySelectorAll("input[data-look]")) i.checked = +i.value === choice.look; }
 function dress() { stage.setClubs(CLUBS[choice.home], CLUBS[choice.away], [roster(choice.home), roster(choice.away)], choice.air); }
+
+/** How far along the game is, from 0 at kickoff to 1 at the end. */
+const hour = () => { const m = setup.minutes * 60; return Math.min(1, Math.max(0, (now[S.quarter] - now[S.clock] / m) / 4)); };
 
 function begin(human, saved) {
   setup = saved?.setup ?? { ...choice, human, seed: (Math.random() * 2 ** 31) | 0 };
   Object.assign(choice, { home: setup.home, away: setup.away, air: setup.air ?? 0 }); dress();
   if (!(saved && sim.restore(saved.state))) sim.start(setup);
-  sim.read(now); was.set(now); seen = now[S.cueCount]; left = 0; speed = 1; lastPhase = -1; hold = true; tapped = 0;
+  sim.read(now); was.set(now); stage.bringWear(saved?.wear); stage.setHour(hour(), true); seen = now[S.cueCount]; left = 0; speed = 1; lastPhase = -1; hold = true; tapped = 0;
   hud.begin(setup, stage.rosters); stage.snapCamera(); sound.wake(); sound.music(false); sound.begin(now); mode = "play"; document.activeElement?.blur();
 }
 function toMenu() { mode = "menu"; if ($("pause").open) $("pause").close(); hud.end(); $("resume").hidden = !store.get(SAVE); showChoice(); sound.quiet(); sound.music(true); }
@@ -68,12 +72,14 @@ function finish() {
 
 function tick(input) {
   [was, now] = [now, was]; sim.tick(...input); sim.read(now);
-  for (; seen < now[S.cueCount]; seen++) { const c = CUES[now[S.cues + (seen % 8)]]; if (seen >= now[S.cueCount] - 8) { sound.play(c, now); if (c === "score" || c === "big") stage.cheer = 1; } }
+  for (; seen < now[S.cueCount]; seen++) { const c = CUES[now[S.cues + (seen % 8)]]; if (seen >= now[S.cueCount] - 8) { sound.play(c, now); if (c === "score" || c === "big") { const side = stage.joyful(now); stage.delight(side === NONE ? now[S.poss] : side); } } }
   // The lines meet a moment after the snap.
   if (now[S.phase] === Phase.Live && now[S.kind] === Kind.Scrimmage && now[S.t] >= 0.22 && was[S.t] < 0.22) sound.play("pads", now);
   const p = now[S.phase]; if (p === lastPhase) return; lastPhase = p; sound.turnTo(now);
+  if (p === Phase.Dead) { const side = stage.joyful(now); if (side !== NONE) stage.delight(side); }
+  if (p === Phase.PlayCall) stage.setHour(hour());
   if (p === Phase.PlayCall || (p === Phase.PreSnap && now[S.kind] !== Kind.Scrimmage)) { stage.regroup(was, now); was.set(now); }
-  if (p === Phase.PlayCall || (p === Phase.PreSnap && now[S.kind] === Kind.Kickoff)) { store.set(SAVE, { setup, state: sim.save() }); }
+  if (p === Phase.PlayCall || (p === Phase.PreSnap && now[S.kind] === Kind.Kickoff)) { store.set(SAVE, { setup, state: sim.save(), wear: stage.keepWear() }); }
   const mine = setup.human === now[S.poss], call = now[S.offCall];
   stage.showRoutes(p === Phase.PreSnap && mine && now[S.kind] === Kind.Scrimmage && passes(call) ? sim.diagram(false, call) : null, now);
   if (p === Phase.Final) setTimeout(finish, 900);
@@ -122,9 +128,10 @@ async function boot() {
   [sim] = await Promise.all([loadSim(), loadPlayer(), loadStadium()]); hud = new Hud(sim); hud.onCall = (p) => { sim.call(p); sound.play("click"); };
   now = sim.blank(); was = sim.blank();
   await Promise.race([Promise.all(["900 40px 'Big Shoulders Display'", "800 40px Barlow"].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
-  stage = new Stage($("view")); dress(); sim.start({ ...choice, human: NONE, seed: 5 }); sim.read(now); was.set(now);
+  stage = new Stage($("view")); stage.setLook(choice.look); dress(); sim.start({ ...choice, human: NONE, seed: 5 }); sim.read(now); was.set(now);
   const fit = () => stage.resize(innerWidth, innerHeight); addEventListener("resize", fit); fit(); stage.render(0, was, now, 1);
   for (const b of document.querySelectorAll(".turn")) b.onclick = () => { const k = b.dataset.side === "0" ? "home" : "away", o = k === "home" ? "away" : "home"; do choice[k] = (choice[k] + +b.dataset.step + 8) % 8; while (choice[k] === choice[o]); store.set(PREFS, choice); showChoice(); dress(); stage.render(0, was, now, 1); };
+  for (const i of document.querySelectorAll("input[data-look]")) i.addEventListener("change", (e) => { e.stopPropagation(); choice.look = +i.value; store.set(PREFS, choice); showLook(); stage.setLook(choice.look); stage.render(0, was, now, 1); });
   $("setup").addEventListener("change", (e) => { if (!e.target.name) return; choice[e.target.name] = +e.target.value; store.set(PREFS, choice); if (e.target.name === "air") { dress(); stage.render(0, was, now, 1); } });
   $("setup").addEventListener("submit", (e) => { e.preventDefault(); begin(0); });
   $("watch").onclick = () => begin(NONE); $("resume").onclick = () => begin(0, store.get(SAVE));

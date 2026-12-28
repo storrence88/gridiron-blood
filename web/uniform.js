@@ -149,17 +149,45 @@ let folds;
 export function setFolds(texture) { folds = texture; }
 
 /** A standard material that also knows about the sculpted folds, the weave of the cloth and light grazing its edge. */
-function cloth(map) {
+// What every uniform shares: how muddy, snowy and wet the day is.
+const day = { mud: { value: 0 }, frost: { value: 0 }, damp: { value: 0 } };
+export function setDay(air) { day.mud.value = air.wet ? 1 : air.snow ? 0.3 : 0.38; day.frost.value = air.snow ?? 0; day.damp.value = air.wet ?? 0; }
+
+function cloth(map, soil, sway) {
   const m = new THREE.MeshStandardMaterial({ map, roughnessMap: surfaces(), metalnessMap: surfaces(), normalMap: folds, normalScale: new THREE.Vector2(1.15, -1.15), roughness: 1, metalness: 1, vertexColors: true });
   m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, day, { soil: { value: soil }, luck: { value: Math.random() * 40 } }, sway);
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 body; varying float ahead;\nuniform float time, hop;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        body = position; ahead = normal.z;
+        #ifdef USE_INSTANCING
+          // The men on the sideline shift their weight, and jump when there's something to jump about.
+          float mine = fract(sin(float(gl_InstanceID) * 78.233) * 43758.5453);
+          transformed.x += sin(time * (0.8 + mine) + mine * 40.0) * 0.035 * position.y; transformed.z += sin(time * (0.5 + mine * 0.7) + mine * 17.0) * 0.03 * position.y;
+          transformed.y += abs(sin(time * (6.0 + mine * 2.5) + mine * 40.0)) * hop * step(0.15, mine) * 0.34;
+        #endif`);
     s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 body; varying float ahead; uniform vec4 soil; uniform float mud, frost, damp, luck; float caked;
+        float dice3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+        float cloud3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec2 e = vec2(0.0, 1.0);
+          return mix(mix(mix(dice3(i), dice3(i + e.yxx), f.x), mix(dice3(i + e.xyx), dice3(i + e.yyx), f.x), f.y), mix(mix(dice3(i + e.xxy), dice3(i + e.yxy), f.x), mix(dice3(i + e.xyy), dice3(i + e.yyy), f.x), f.y), f.z); }`)
       .replace("#include <map_fragment>", `#include <map_fragment>
         float weave = texture2D(roughnessMap, vRoughnessMapUv).r;
         float crease = texture2D(normalMap, vNormalMapUv).b;
         vec2 knit = vNormalMapUv * 560.0; knit.x += 0.5 * floor(mod(knit.y, 2.0));
         float seen = 1.0 - smoothstep(0.25, 0.7, max(fwidth(knit.x), fwidth(knit.y)));
         float hole = 1.0 - smoothstep(0.12, 0.34, length(fract(knit) - 0.5));
-        diffuseColor.rgb *= 1.0 - hole * weave * seen * 0.5;`)
+        diffuseColor.rgb *= 1.0 - hole * weave * seen * 0.5;
+        // Grass and mud: most where he lands, streaked down the cloth, and patchy.
+        float front = smoothstep(-0.35, 0.45, ahead), arm = smoothstep(0.26, 0.34, abs(body.x)), leg = smoothstep(1.0, 0.86, body.y) * (1.0 - arm), trunk = (1.0 - leg) * (1.0 - arm);
+        float land = trunk * mix(soil.y, soil.x, front) * (0.8 + 0.35 * smoothstep(1.62, 1.3, body.y)) + arm * soil.w + leg * soil.z * (0.72 + 0.5 * exp(-pow((body.y - 0.5) * 6.5, 2.0)) * front + 0.4 * smoothstep(0.35, 0.05, body.y));
+        vec3 spotty = body * vec3(9.0, 5.5, 9.0) + luck; float patchy = cloud3(spotty) * 0.6 + cloud3(spotty * 2.7) * 0.28 + cloud3(spotty * 7.0) * 0.12;
+        caked = land > 0.004 ? smoothstep(0.86 - land * 0.62, 1.06 - land * 0.55, patchy) : 0.0; float earthy = smoothstep(0.35, 0.65, cloud3(body * 5.0 + luck * 1.7) * 0.6 + mud * 0.45);
+        vec3 stain = mix(diffuseColor.rgb * vec3(0.38, 0.5, 0.2) + vec3(0.015, 0.03, 0.004), vec3(0.085, 0.055, 0.03), earthy); stain = mix(stain, vec3(0.8, 0.85, 0.92), frost * 0.75);
+        diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - damp * 0.22 * max(weave, 0.3)), stain, caked * mix(0.72, 0.9, earthy));`)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor * (1.0 - damp * 0.3), 0.85 - damp * 0.35, caked);")
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - caked;")
       .replace("#include <normal_fragment_maps>", `vec3 bump = vec3(texture2D(normalMap, vNormalMapUv).xy * 2.0 - 1.0, 0.0);
         bump.z = sqrt(max(0.05, 1.0 - dot(bump.xy, bump.xy))); bump.xy *= normalScale; normal = normalize(tbn * bump);`)
       .replace("#include <aomap_fragment>", `reflectedLight.indirectDiffuse *= crease; reflectedLight.indirectSpecular *= crease * crease; reflectedLight.directDiffuse *= 0.45 + 0.55 * crease;
@@ -170,9 +198,11 @@ function cloth(map) {
   return m;
 }
 
-export function suit(k, who, wear) {
+const still = { time: { value: 0 }, hop: { value: 0 } };
+/** `soil` is a live count of how dirty he is. `sway` moves a row of men who share one suit. */
+export function suit(k, who, wear, soil = new THREE.Vector4(), sway = still) {
   const key = who.number + "/" + who.last; let m = k.wear.get(key);
-  if (!m) k.wear.set(key, (m = cloth(sheet(k, who, wear))));
+  if (!m) k.wear.set(key, (m = cloth(sheet(k, who, wear), soil, sway)));
   return m;
 }
 

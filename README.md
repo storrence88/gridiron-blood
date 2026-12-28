@@ -50,9 +50,12 @@ always follows the screen. On defense a yellow arrow marks your man. Let go of t
 | `sim/api.blood` | The functions the page calls |
 | `web/` | Drawing, sound, menus and input |
 | `web/uniform.js`, `web/figures.js` | Uniforms, skin and gear for each man, and how his moves blend |
-| `web/weather.js` | The four skies: afternoon, night, rain and snow. They change the look, not the football |
+| `web/weather.js` | The four skies: afternoon, night, rain and snow, and what each looks like by the end of the game. They change the look, not the football |
+| `web/light.js` | The sun, the floodlights and their shadows, haze, and the reflection in a wet field |
+| `web/wear.js` | Torn grass, dirty uniforms, tracks in snow and the bits that fly up |
+| `web/life.js` | The crowd, sidelines, chain crew and flags |
 | `web/sound.js` | Mixes the crowd, field and music, and picks what to play from the state |
-| `web/turf.js`, `web/lens.js` | The grass with its paint, wear and wet, and the final color, glow and tone |
+| `web/turf.js`, `web/lens.js` | The grass with its paint, wear and wet, and what happens to the finished picture: contact shade, motion blur, soft backgrounds, glow and color |
 | `art/` | Blender scripts for the players, their moves, the ball and the stadium, with the `.blend` files they make |
 | `tools/season.mjs` | Computer against computer, with averages, for balance |
 | `tools/scout.mjs` | Runs every play against every defense and writes `sim/matchups.blood` |
@@ -78,6 +81,10 @@ stops it. The call sheet says when that's happening. After changing how plays wo
 In `web/figures.js`, `swivel` points a man's hips where he's going and `plant` keeps a foot where it landed
 until the stride picks it up, so nobody slides.
 
+The Graphics setting picks a row of `LOOKS` in `web/scene.js`. If the computer can't keep up, `pace` steps
+down from there by itself. `web/light.js` and the shaders lean on the exact text of three.js 0.187, and the
+page says so at startup if a newer three.js changes it.
+
 New fields go at the end of `Game`, and zero has to mean "nothing yet". That way older saved games still load.
 
 Enum order in `sim/types.blood` is mirrored in `sim/codes.blood` and `web/sim.js`, and
@@ -87,7 +94,8 @@ the lists in `web/clubs.js` follow `PLAYS`, `SHELLS` and `CLUBS`. Change them to
 
 Open `art/player.blend` or `art/stadium.blend` in Blender 5.3 to look around. The scripts are the
 source, though: a rebuild overwrites the `.blend` files, so make lasting changes in `art/player.py`
-(the body), `art/moves.py` (every move, posed by hips, feet and hands) or `art/stadium.py`.
+(the body), `art/moves.py` (every move, posed by hips, feet and hands), `art/stadium.py` or `art/people.py` (coaches,
+photographers and the chain crew).
 
 ```sh
 pip install bpy==5.3.1                   # Blender as a Python 3.13 module

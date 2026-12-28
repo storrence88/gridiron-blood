@@ -77,17 +77,17 @@ function clouds() {
 
 let shared;
 /** The lawn from wall to wall. */
-export function turf(home, away, air) {
+export function turf(home, away, air, marks, mirror) {
   shared ??= { blades: blades(), clouds: clouds() };
   const paint = paintwork(home, away), [color, lean] = shared.blades;
   const m = new THREE.MeshStandardMaterial({ map: paint, roughness: 0.92, metalness: 0 });
-  const u = { grass: { value: color }, lean: { value: lean }, clouds: { value: shared.clouds }, wet: { value: air.wet ?? 0 }, snow: { value: air.snow ?? 0 }, rim: { value: new THREE.Color(home.dark).lerp(new THREE.Color("#22262a"), 0.45) } };
+  const u = { grass: { value: color }, lean: { value: lean }, clouds: { value: shared.clouds }, wet: { value: air.wet ?? 0 }, snow: { value: air.snow ?? 0 }, marks: { value: marks }, mirror: { value: mirror.target.texture }, glass: { value: mirror.matrix }, mirrored: { value: 0 }, rim: { value: new THREE.Color(home.dark).lerp(new THREE.Color("#22262a"), 0.45) } };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 ground;").replace("#include <begin_vertex>", "#include <begin_vertex>\nground = position.xy;");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>
-        varying vec2 ground; uniform sampler2D grass, lean, clouds; uniform float wet, snow; uniform vec3 rim; float slick, drift, tuft; vec3 leaned;`)
+        varying vec2 ground; uniform sampler2D grass, lean, clouds; uniform float wet, snow, mirrored; uniform vec3 rim; uniform sampler2D marks, mirror; uniform mat4 glass; float slick, drift, tuft, gouge; vec3 leaned;`)
       .replace("#include <map_fragment>", `
         vec2 g = ground, field = vec2(g.x / ${ACROSS}.0 + 0.5, g.y / ${LONG}.0 + 0.5);
         float far = smoothstep(9.0, 48.0, length(vViewPosition));
@@ -102,17 +102,21 @@ export function turf(home, away, air) {
         // The middle of the field gets the traffic.
         float trod = smoothstep(17.0, 2.0, abs(g.x)) * smoothstep(58.0, 38.0, abs(g.y)); float worn = smoothstep(0.5, 0.95, fine.r * 0.6 + broad.b * 0.35 + trod * 0.32) * trod;
         vec3 earth = vec3(0.17, 0.12, 0.065) * (0.6 + 0.7 * tuft); blade = mix(blade, mix(blade * vec3(1.25, 1.05, 0.7), earth, 0.55), worn * 0.75);
+        // What the game has torn up so far, broken along the blades.
+        vec3 mark = field.x > 0.0 && field.x < 1.0 && field.y > 0.0 && field.y < 1.0 ? texture2D(marks, field).rgb : vec3(0.0); float grit = (1.0 - tuft) * 0.45 + fine.b * 0.4;
+        gouge = smoothstep(0.42, 0.8, mark.r * 0.95 + grit * 0.55 * step(0.02, mark.r)); float scuff = smoothstep(0.35, 0.95, mark.g + grit * 0.4 * step(0.02, mark.g));
+        blade = mix(blade, blade * vec3(1.22, 1.02, 0.68) * 0.94, scuff * 0.6); blade = mix(blade, mix(vec3(0.15, 0.1, 0.055), vec3(0.24, 0.17, 0.1), fine.g) * (0.45 + 0.85 * tuft), gouge * 0.88);
         // Paint lies on the tops of the blades and thins where it's trodden.
         vec4 dye = texture2D(map, field); if (field.x < 0.0 || field.x > 1.0 || field.y < 0.0 || field.y > 1.0) dye = vec4(0.0);
         dye.rgb /= max(dye.a, 0.01);
-        float cover = dye.a * smoothstep(-0.02, 0.32, tuft + dye.a * 0.62 - 0.34 - worn * 0.3 + far * 0.25);
+        float cover = dye.a * smoothstep(-0.02, 0.32, tuft + dye.a * 0.62 - 0.34 - worn * 0.3 - scuff * 0.3 - gouge * 0.75 + far * 0.25 * (1.0 - gouge));
         blade = mix(blade, dye.rgb * (0.62 + 0.42 * mix(tuft, 0.62, far)), cover * 0.93);
         // Past the sidelines the ground turns to rubber in the home club's dark color.
         float out1 = smoothstep(35.4, 35.6, max(abs(g.x), abs(g.y) - 34.5)); blade = mix(blade, rim * (0.85 + 0.3 * fine.b), out1); tuft = mix(tuft, 0.5, out1);
         float bank = max(smoothstep(24.0, 30.0, abs(g.x)), smoothstep(58.0, 63.0, abs(g.y)));
-        drift = snow * smoothstep(0.46, 0.72, broad.r * 0.45 + fine.b * 0.35 + (1.0 - tuft) * 0.22 + bank * 0.34 - trod * 0.08 - cover * 0.42);
+        drift = snow * smoothstep(0.46, 0.72, broad.r * 0.45 + fine.b * 0.35 + (1.0 - tuft) * 0.22 + bank * 0.34 - trod * 0.08 - cover * 0.42) * (1.0 - 0.85 * clamp(mark.b * 1.1 + mark.g * 0.8 + mark.r, 0.0, 1.0));
         blade = mix(blade, vec3(0.86, 0.9, 0.96) * (0.88 + 0.12 * fine.g), drift * 0.94);
-        slick = wet * smoothstep(0.35, 0.75, fine.g * 0.55 + broad.b * 0.5 + trod * 0.14);
+        slick = wet * smoothstep(0.35, 0.75, fine.g * 0.55 + broad.b * 0.5 + trod * 0.14 + gouge * 0.35);
         blade *= 1.0 - wet * 0.3 - slick * 0.22;
         diffuseColor.rgb = blade;`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(mix(roughness, 0.62, wet), 0.14, slick * 0.85); roughnessFactor = mix(roughnessFactor, 0.7, drift);")
@@ -120,7 +124,14 @@ export function turf(home, away, air) {
         vec2 tip = (leaned.xy * 2.0 - 1.0) * (1.0 - far) * (1.0 - slick * 0.85) * (1.0 - drift * 0.7) * (1.0 - out1);
         vec3 lie = normalize(vec3(tip.x, 1.6, -tip.y)); normal = normalize((viewMatrix * vec4(lie, 0.0)).xyz);`)
       .replace("#include <aomap_fragment>", `float deep = mix(0.55 + 0.6 * tuft, 1.0, max(far * 0.6, drift)); reflectedLight.indirectDiffuse *= deep; reflectedLight.directDiffuse *= deep; reflectedLight.indirectSpecular *= mix(0.25, 1.0, max(slick, wet * 0.4));
-        float skim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 4.0); reflectedLight.indirectDiffuse += diffuseColor.rgb * skim * 0.25;`);
+        float skim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 4.0); reflectedLight.indirectDiffuse += diffuseColor.rgb * skim * 0.25;
+        if (mirrored > 0.0) {
+          // Standing water shows the lights and the players, smeared toward the eye by the ripples.
+          vec4 q = glass * vec4(ground.x, 0.0, -ground.y, 1.0); vec2 p = q.xy / q.w + (leaned.xy - 0.5) * 0.03 * (1.0 - far * 0.6); vec3 shine = vec3(0.0);
+          for (int i = 0; i < 6; i++) { float k = float(i) / 5.0; shine += min(texture2D(mirror, p + vec2(0.0, (k - 0.35) * 0.05), 1.0 + k * 1.5).rgb, vec3(5.0)); }
+          float glance = 0.05 + 0.95 * pow(1.0 - saturate(normalize(vViewPosition).y * viewMatrix[1].y + normalize(vViewPosition).z * viewMatrix[1].z), 3.2);
+          reflectedLight.indirectSpecular += shine / 6.0 * glance * mirrored * (0.1 + 0.66 * slick) * (1.0 - out1);
+        }`);
   };
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...LAWN), m); mesh.rotation.x = -Math.PI / 2; mesh.receiveShadow = true; return mesh;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...LAWN), m); mesh.rotation.x = -Math.PI / 2; mesh.receiveShadow = true; mesh.reflecting = u.mirrored; return mesh;
 }
